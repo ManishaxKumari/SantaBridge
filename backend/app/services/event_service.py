@@ -24,6 +24,7 @@ class EventService:
             join_deadline=request.join_deadline,
             wishlist_deadline=request.wishlist_deadline,
             created_at=datetime.now(timezone.utc),
+            active_participant_count=0,
         )
         self._repository.add(event)
         return event

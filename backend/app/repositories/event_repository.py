@@ -12,6 +12,8 @@ class EventRepository(Protocol):
 
     def get(self, event_id: str) -> EventResponse | None: ...
 
+    def set_active_participant_count(self, event_id: str, count: int) -> EventResponse | None: ...
+
 
 class InMemoryEventRepository:
     """Temporary process-local storage; records disappear when the process stops."""
@@ -24,3 +26,11 @@ class InMemoryEventRepository:
 
     def get(self, event_id: str) -> EventResponse | None:
         return self._events.get(event_id)
+
+    def set_active_participant_count(self, event_id: str, count: int) -> EventResponse | None:
+        event = self._events.get(event_id)
+        if event is None:
+            return None
+        updated = event.model_copy(update={"active_participant_count": count})
+        self._events[event_id] = updated
+        return updated

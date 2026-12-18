@@ -125,14 +125,18 @@ Invitation-link preview, if needed, should be a separate limited endpoint.
 
 ### 3.3 Join an event
 
-**POST** `/api/v1/events/{event_id}/participants`
+**POST** `/api/v1/events/{event_id}/join`
 
-Purpose: join with an invitation token. The user identity comes from auth.
+Purpose: join an open event before its join deadline. The current local-only
+implementation accepts `user_id` and `display_name` in the request because
+authentication is not implemented. This is a development exception: production
+must derive user identity from verified authentication context and validate an
+invitation token when invitation support is implemented.
 
 Request:
 
 ```json
-{ "invitation_token": "one_time_or_scoped_secret" }
+{ "user_id": "dev-user-123", "display_name": "Sam" }
 ```
 
 Response `201`:
@@ -147,12 +151,13 @@ Response `201`:
 }
 ```
 
-Statuses: `201`, `400` malformed token, `401`, `404` event/token not found,
-`409` already joined or event not accepting members, `410` invitation/deadline
-expired.
+Statuses: `201`, `401` once authentication is added, `404` event not found,
+`409` already joined or event not open, `410` join deadline passed, `422`
+invalid request.
 
-Authentication: required. Authorization: authenticated non-member with a valid
-invitation token; a user may have only one participant record per event.
+Authentication: temporarily absent. Development identity is client supplied and
+must never be trusted in production. A user may have only one participant
+record per event. Invitation validation is not implemented yet.
 
 ### 3.4 List participants
 
@@ -182,6 +187,8 @@ Response `200`:
 Statuses: `200`, `401`, `403`, `404`, `422` invalid pagination.
 
 Authentication: required. Authorization: organizer and active event members.
+The current development route has no authorization until authentication is
+integrated; it returns roster fields only and omits `user_id` and private data.
 
 ### 3.5 Submit hard restrictions
 
@@ -393,12 +400,15 @@ Do not support a normal API route for fetching arbitrary or historical draws.
 **POST** `/api/v1/events/{event_id}/participants/me/withdraw`
 
 Purpose: withdraw the caller and invoke the workflow matching the event state.
+The existing contract uses POST. In local development only, `user_id` is
+provided in the body until authenticated identity is available.
 
 Request:
 
 ```json
 {
   "expected_draw_version": 2,
+  "user_id": "dev-user-123",
   "reason": "Unable to participate"
 }
 ```
@@ -429,14 +439,17 @@ recipient maps, new recipient IDs/names, wishlist content, and notification
 content. The caller cannot fetch another participant's assignment from this
 response.
 
-Statuses: `200`, `401`, `403` caller is not an active participant, `404`,
-`409` stale version, already withdrawn, or incompatible event state, `422` no
-valid matching remains, `503` atomic recovery persistence failed.
+Statuses: `200` for supported pre-draw withdrawal, `401`/`403` once auth is
+implemented, `404` event/participant not found, `409` already withdrawn,
+drawn/revealed state unsupported by the current participant service, `422`
+no valid matching remains, `503` future atomic recovery persistence failure.
 
 Authentication: required. Authorization: a participant may withdraw only
-themselves through this route. If organizer-initiated removal is required,
-define a separate organizer route and audit policy rather than allowing the
-organizer to impersonate a participant.
+themselves through this route. The current service supports only before-draw
+withdrawal because there is no persisted assignment repository or draw service
+to safely invoke `withdraw_before_reveal` or `recover_after_reveal`. If
+organizer-initiated removal is required, define a separate organizer route and
+audit policy rather than allowing the organizer to impersonate a participant.
 
 ## 4. Pydantic models (proposed)
 
@@ -491,6 +504,11 @@ class EventResponse(APIModel):
 
 class JoinEventRequest(APIModel):
     invitation_token: Annotated[str, Field(min_length=16, max_length=512)]
+
+# Temporary local-only schema implemented before auth/invitation support:
+class ParticipantJoinRequest(APIModel):
+    user_id: OpaqueId  # Development only; production derives this from verified auth.
+    display_name: Annotated[str, Field(min_length=1, max_length=120)]
 
 class ParticipantResponse(APIModel):
     participant_id: OpaqueId
@@ -568,6 +586,7 @@ class AssignmentResponse(APIModel):
 
 class WithdrawalRequest(APIModel):
     expected_draw_version: int = Field(ge=0)
+    user_id: OpaqueId  # Development only; production derives this from verified auth.
     reason: Annotated[str, Field(max_length=1000)] | None = None
 
 class RecoveryScenario(StrEnum):

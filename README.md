@@ -20,8 +20,8 @@ durable persistence, notifications, or deployment configuration.
 | Area | Current status | Technology / direction |
 |---|---|---|
 | Matching engine | Implemented | Python, pure functions |
-| Backend API | `/health` and event create/retrieve implemented; remaining business routes planned | FastAPI |
-| Request models | Health and event schemas implemented; remaining business models planned | Pydantic |
+| Backend API | `/health`, event management, and participant join/list/pre-draw withdrawal implemented | FastAPI |
+| Request models | Health, event, and participant schemas implemented; remaining business models planned | Pydantic |
 | Frontend | Not present | React and responsive UI planned |
 | Storage | Temporary in-memory event repository; data is lost on process restart | DynamoDB is a proposed AWS target; schema undecided |
 | Authentication | Not present; event routes use a temporary local organizer identity | Amazon Cognito is a proposed target |
@@ -72,14 +72,20 @@ not automatically see everyone else's assignments.
     │   │   ├── dependencies.py
     │   │   └── routes/
     │   │       ├── events.py
-    │   │       └── health.py
+    │   │       ├── health.py
+    │   │       └── participants.py
     │   ├── core/config.py
     │   ├── main.py
-    │   ├── repositories/event_repository.py
+    │   ├── repositories/
+    │   │   ├── event_repository.py
+    │   │   └── participant_repository.py
     │   ├── schemas/
     │   │   ├── events.py
-    │   │   └── health.py
-    │   ├── services/event_service.py
+    │   │   ├── health.py
+    │   │   └── participants.py
+    │   ├── services/
+    │   │   ├── event_service.py
+    │   │   └── participant_service.py
     │   └── matching/
     │       ├── __init__.py
     │       ├── constraints.py
@@ -119,7 +125,11 @@ Event data currently exists only in process memory and disappears when the
 server restarts. Authentication is not implemented: event creation uses the
 temporary organizer ID from `APP_DEV_ORGANIZER_ID` (default
 `local-organizer`). Do not use this setup in a deployed or shared environment.
-Participant, draw, and assignment endpoints are not implemented.
+Participant join, roster-list, and before-draw withdrawal endpoints are
+implemented. The development API accepts a client-supplied `user_id`; this is
+not authentication and must be replaced by identity derived from verified auth
+context. Post-draw withdrawal is rejected until assignment persistence and
+service orchestration can safely invoke recovery.
 
 ## Developer documentation
 
