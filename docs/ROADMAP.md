@@ -8,8 +8,8 @@ refer to code currently present, not the original project vision.
 | 1. Core matching engine | **Completed** | `constraints.py`, `graph_builder.py`, augmenting-path matching and `validator.py`; tests in `test_matching.py` | None |
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
-| 4. Backend development | **In Progress** | Health, event routes, participant join/list/pre-draw withdrawal, schemas, services, and API tests exist; draw/reveal routes remain | Agree API assumptions; phases 1–3 |
-| 5. Database and persistence | **In Progress (temporary repositories only)** | Event and participant repositories are process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
+| 4. Backend development | **In Progress** | Health, event/participant APIs, and private wishlist APIs with Amazon search links are implemented; draw/reveal routes remain | Agree API assumptions; phases 1–3 |
+| 5. Database and persistence | **In Progress (temporary repositories only)** | Event, participant, and wishlist repositories are process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
 | 6. Authentication, security, notifications | **Not Started** | API design documents Cognito and privacy rules; no auth or delivery code | Phases 4–5; resolve access policies |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
 | 8. Testing and deployment | **In Progress** for matching tests; **Not Started** for integration/deployment | Pure algorithm tests exist; no E2E, security, cloud deployment, monitoring, or logs | Phases 4–7 for system-level work |
@@ -67,11 +67,12 @@ atomic version transition.
 
 ## Phase 4 — Backend development — In Progress (foundation only)
 
-**Evidence:** `backend/app/main.py` registers health, event, and participant
-routes. Event and participant schemas, services, in-memory repositories, and
-API tests exist. Draw, reveal, assignment retrieval, and post-draw withdrawal
-routes are not implemented. `backend/API_DESIGN.md` documents their proposed
-contract and authorization rules.
+**Evidence:** `backend/app/main.py` registers health, event, participant, and
+wishlist routes. Event, participant, and wishlist schemas, services, in-memory
+repositories, and API tests exist. Wishlist routes return encoded Amazon India
+search URLs only; they do not fetch Amazon product data. Draw, reveal,
+assignment retrieval, and post-draw withdrawal routes are not implemented.
+`backend/API_DESIGN.md` documents the contract and remaining auth/privacy limits.
 
 **Remaining:** resolve open API decisions; implement business route models and handlers;
 add service functions for event state, ownership, deadlines, versions, and
@@ -82,9 +83,10 @@ services without returning complete assignment mappings.
 
 ## Phase 5 — Database and persistence — Not Started
 
-**Evidence:** process-local `InMemoryEventRepository` and
-`InMemoryParticipantRepository` exist, but there is no durable database client,
-migration, or finalized schema. Other entities remain proposed only.
+**Evidence:** process-local `InMemoryEventRepository`,
+`InMemoryParticipantRepository`, and `InMemoryWishlistRepository` exist, but
+there is no durable database client, migration, or finalized schema. Other
+entities remain proposed only.
 
 **Remaining:** replace temporary event storage with local/durable persistence and choose the final database; define access
 patterns and keys; persist events, membership, private inputs, versioned draws,
@@ -118,10 +120,10 @@ assignment update handling after recovery. Confirm UI framework and auth flow.
 
 ## Phase 8 — Testing and deployment — In Progress for unit tests; Not Started for system testing and deployment
 
-**Evidence:** matching and recovery unit tests exist. The repository has no
-integration/E2E/security suite, deployment templates, monitoring, or cloud
-configuration. A prior recorded run of the pure suite collected 31 tests and
-passed 31; rerun after any code changes.
+**Evidence:** matching, recovery, health, and event/participant/wishlist API
+tests exist. The repository has no integration/E2E/security suite, deployment
+templates, monitoring, or cloud configuration. Run the complete suite after
+changes and use its current result rather than older recorded counts.
 
 **Remaining:** add service and API integration tests, E2E workflows, security and
 privacy tests, concurrent draw tests, then decide and configure AWS deployment.

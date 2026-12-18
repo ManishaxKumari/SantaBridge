@@ -1,10 +1,10 @@
 # Secret Santa, Sorted — Backend API Design
 
 This document defines the business HTTP contract. The current FastAPI app
-implements `GET /health`, `POST /api/v1/events`, and
-`GET /api/v1/events/{event_id}`. Event storage is temporary and in memory;
-authentication, other business routes, durable persistence, and notifications
-are not implemented.
+implements health, event, participant, and wishlist endpoints. Event,
+participant, and wishlist storage is temporary and in memory. Authentication,
+durable persistence, draw/assignment endpoints, and notifications are not
+implemented.
 
 ## 1. Current backend and matching interfaces
 
@@ -251,47 +251,88 @@ Statuses: `200`, `400`, `401`, `403`, `404`, `409` after draw generation,
 Authentication: required. Authorization: only the active participant may
 manage their own preferences. The organizer does not receive preference data.
 
-### 3.7 Submit a wishlist
+### 3.7 Submit or update a wishlist
 
-**PUT** `/api/v1/events/{event_id}/participants/me/wishlist`
+**POST** `/api/v1/events/{event_id}/wishlist`
 
-Purpose: create or replace the caller's private wishlist.
+Purpose: replace the caller's own wishlist. The current development contract
+accepts `user_id` in the body because authentication is not implemented. In
+production, derive identity from verified auth context and never trust a
+client-supplied user ID.
 
 Request:
 
 ```json
 {
+  "user_id": "dev-user-123",
   "items": [
     {
-      "title": "Paperback mystery novel",
-      "url": "https://example.test/item",
-      "notes": "Any edition is fine"
+      "product_name": "Wireless headphones",
+      "description": "Over-ear, any color",
+      "estimated_price": 2499.00
     }
-  ],
-  "notes": "Please avoid scented products"
+  ]
 }
 ```
+
+`items` may be empty. Each estimated price must be a positive decimal amount
+with at most two decimal places. Item currency is inherited from the event and
+is not independently accepted from the client.
 
 Response `200`:
 
 ```json
 {
+  "event_id": "evt_opaque",
   "participant_id": "par_opaque",
-  "updated": true,
-  "item_count": 1,
-  "updated_at": "2026-12-01T12:00:00Z"
+  "submitted": true,
+  "items": [
+    {
+      "item_id": "wli_opaque",
+      "product_name": "Wireless headphones",
+      "description": "Over-ear, any color",
+      "estimated_price": "2499.00",
+      "currency": "INR",
+      "amazon_search_url": "https://www.amazon.in/s?k=Wireless+headphones"
+    }
+  ],
+  "updated_at": "2026-12-01T12:00:00Z",
+  "discovery": {
+    "title": "Find other items?",
+    "search_query": "gift ideas",
+    "amazon_search_url": "https://www.amazon.in/s?k=gift+ideas"
+  }
 }
 ```
 
-Statuses: `200`, `400` invalid URL/shape, `401`, `403` not an active member,
-`404`, `409` wishlist deadline passed or event closed, `413` payload too large,
-`422` validation failure.
+The Amazon URLs are safely URL-encoded search links only. No Amazon API is
+called and no price, image, rating, or availability data is fetched. The
+estimated price is participant-provided and is not verified.
 
-Authentication: required. Authorization: only the participant may edit their
-wishlist. A participant may read the wishlist of their assigned recipient only
-through their own assignment response; organizer access is not implied.
+Statuses: `200`, `403` caller is not an active participant, `404` event not
+found, `409` event is not open or the wishlist deadline has passed, `422`
+invalid product name, price, or request shape.
 
-### 3.8 Generate a draw
+Authentication: temporarily absent. Development identity is client supplied
+and must never be trusted in production. The service checks that this identity
+maps to an active participant in this event.
+
+### 3.8 Retrieve my wishlist
+
+**GET** `/api/v1/events/{event_id}/wishlist/me?user_id={development_user_id}`
+
+Purpose: retrieve only the caller's own wishlist. `user_id` is a development
+query parameter only; production derives it from authentication. If no wishlist
+has been submitted, return `200` with `submitted: false`, `items: []`, and
+`updated_at: null`. Search discovery information is still returned.
+
+Authentication: temporarily absent. Authorization is enforced against the
+event's participant repository in the current development implementation. The
+response never accepts a participant ID and never returns another participant's
+wishlist. A missing/inactive participant receives `403`; an unknown event gets
+`404`.
+
+### 3.9 Generate a draw
 
 **POST** `/api/v1/events/{event_id}/draws`
 
@@ -324,7 +365,7 @@ under the hard restrictions, `503` transient service failure.
 Authentication: required. Authorization: organizer only. The organizer does
 not receive the assignment map. A failed draw must persist no partial draw.
 
-### 3.9 Reveal a draw
+### 3.10 Reveal a draw
 
 **POST** `/api/v1/events/{event_id}/draws/{draw_version}/reveal`
 
@@ -358,7 +399,7 @@ does not receive any assignment. The service queues separate private
 notifications addressed by participant ID; notification text must not include
 a new recipient name.
 
-### 3.10 Fetch the current user's assignment
+### 3.11 Fetch the current user's assignment
 
 **GET** `/api/v1/events/{event_id}/assignments/me`
 
@@ -395,7 +436,7 @@ Never accept a `giver_id` query or body parameter. Organizers use this endpoint
 only if they are themselves participants, and still see only their own row.
 Do not support a normal API route for fetching arbitrary or historical draws.
 
-### 3.11 Withdraw a participant and recover
+### 3.12 Withdraw a participant and recover
 
 **POST** `/api/v1/events/{event_id}/participants/me/withdraw`
 
@@ -503,7 +544,9 @@ class EventResponse(APIModel):
     active_participant_count: int | None = Field(default=None, ge=0)
 
 class JoinEventRequest(APIModel):
-    invitation_token: Annotated[str, Field(min_length=16, max_length=512)]
+    # Temporary local API: replace user_id with verified auth identity.
+    user_id: OpaqueId
+    display_name: Annotated[str, Field(min_length=1, max_length=120)]
 
 # Temporary local-only schema implemented before auth/invitation support:
 class ParticipantJoinRequest(APIModel):
@@ -538,20 +581,30 @@ class RestrictionsRequest(APIModel):
 class PreferencesRequest(APIModel):
     preferred_giver_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
 
+class WishlistItemCreate(APIModel):
+    product_name: Annotated[str, Field(min_length=1, max_length=160)]
+    description: Annotated[str, Field(max_length=1000)] | None = None
+    estimated_price: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
+
+class WishlistSubmitRequest(APIModel):
+    user_id: OpaqueId  # Development only; production derives this from verified auth.
+    items: list[WishlistItemCreate] = Field(max_length=50)
+
 class WishlistItem(APIModel):
-    title: Annotated[str, Field(min_length=1, max_length=160)]
-    url: HttpUrl | None = None
-    notes: Annotated[str, Field(max_length=1000)] | None = None
+    item_id: OpaqueId
+    product_name: str
+    description: str | None
+    estimated_price: Decimal
+    currency: str
+    amazon_search_url: str
 
 class WishlistRequest(APIModel):
-    items: list[WishlistItem] = Field(default_factory=list, max_length=50)
-    notes: Annotated[str, Field(max_length=3000)] | None = None
-
-class WishlistUpdateResponse(APIModel):
+    event_id: OpaqueId
     participant_id: OpaqueId
-    updated: bool
-    item_count: int = Field(ge=0)
-    updated_at: datetime
+    submitted: bool
+    items: list[WishlistItem]
+    updated_at: datetime | None
+    discovery: dict[str, str]
 
 class DrawRequest(APIModel):
     expected_draw_version: int = Field(ge=0)
@@ -585,9 +638,7 @@ class AssignmentResponse(APIModel):
     wishlist: WishlistRequest | None
 
 class WithdrawalRequest(APIModel):
-    expected_draw_version: int = Field(ge=0)
     user_id: OpaqueId  # Development only; production derives this from verified auth.
-    reason: Annotated[str, Field(max_length=1000)] | None = None
 
 class RecoveryScenario(StrEnum):
     BEFORE_DRAW = "before_draw"
@@ -641,6 +692,7 @@ Suggested service operations:
 - `set_restrictions(user_id, event_id, request)`
 - `set_preferences(user_id, event_id, request)`
 - `set_wishlist(user_id, event_id, request)`
+- `get_my_wishlist(user_id, event_id)`
 - `generate_draw(user_id, event_id, expected_version)`
 - `reveal_draw(user_id, event_id, version)`
 - `get_my_assignment(user_id, event_id)`
@@ -706,9 +758,13 @@ persist partial assignments.
 6. **Private source data:** event detail and participant listing responses do
    not include restrictions, preferences, or wishlists. Logs and traces must
    redact invitation tokens, JWTs, wishlist text, and assignments.
-7. **Draw atomicity:** enforce version checks and unique giver/recipient
+7. **Wishlist ownership:** wishlist submit/retrieval must resolve the caller to
+   an active participant and access only that participant's record. The current
+   development `user_id` body/query value is forgeable and is not an
+   authorization credential; real privacy enforcement requires verified auth.
+8. **Draw atomicity:** enforce version checks and unique giver/recipient
    constraints in storage. Never reveal a draw that is only partially written.
-8. **Opaque IDs and rate limits:** use non-sequential IDs where practical;
+9. **Opaque IDs and rate limits:** use non-sequential IDs where practical;
    apply rate limits to invitation, draw, reveal, withdrawal, and assignment
    endpoints. Return non-enumerating `404` behavior where event membership
    itself is sensitive.
@@ -717,8 +773,9 @@ persist partial assignments.
 
 - Event roles are currently organizer and participant. There is no separate
   co-organizer or moderator role.
-- Joining uses an invitation token in the request body. Decide whether links are
-  single-use, expiring, revocable, and transferable.
+- Current join uses a temporary body `user_id`; production join should use a
+  verified identity and an invitation token. Decide whether invitation links
+  are single-use, expiring, revocable, and transferable.
 - Authentication is planned around Cognito JWTs, but claim mapping and account
   linking are not implemented.
 - The proposed event states are `open`, `drawn`, `revealed`, and `closed`.
@@ -726,8 +783,9 @@ persist partial assignments.
   be closed while assignment retrieval remains available.
 - Restriction and preference edits freeze after draw generation. Decide whether
   the organizer can reopen a draw before reveal and how that action is audited.
-- Wishlists are visible to a participant only after reveal, and only for their
-  assigned recipient. Confirm whether this is the desired timing.
+- A participant can currently read their own wishlist before reveal. A future
+  assignment endpoint may expose the assigned recipient's wishlist after
+  reveal. Confirm whether that timing and access rule are desired.
 - Withdrawal is self-service. Decide whether organizers can remove another
   participant and whether they need to provide a reason.
 - The current recovery functions return full assignment maps to trusted callers.
