@@ -9,15 +9,18 @@ from app.repositories.participant_repository import (
 )
 from app.repositories.wishlist_repository import InMemoryWishlistRepository, WishlistRepository
 from app.repositories.settings_repository import InMemorySettingsRepository, SettingsRepository
+from app.repositories.draw_repository import DrawRepository, InMemoryDrawRepository
 from app.services.event_service import EventService
 from app.services.participant_service import ParticipantService
 from app.services.wishlist_service import WishlistService
 from app.services.settings_service import SettingsService
+from app.services.draw_service import DrawService
 
 _event_repository: EventRepository = InMemoryEventRepository()
 _participant_repository: ParticipantRepository = InMemoryParticipantRepository()
 _wishlist_repository: WishlistRepository = InMemoryWishlistRepository()
 _settings_repository: SettingsRepository = InMemorySettingsRepository()
+_draw_repository: DrawRepository = InMemoryDrawRepository()
 
 
 def get_event_repository() -> EventRepository:
@@ -34,6 +37,10 @@ def get_wishlist_repository() -> WishlistRepository:
 
 def get_settings_repository() -> SettingsRepository:
     return _settings_repository
+
+
+def get_draw_repository() -> DrawRepository:
+    return _draw_repository
 
 
 def get_event_service(repository: EventRepository = Depends(get_event_repository)) -> EventService:
@@ -61,6 +68,20 @@ def get_settings_service(
     settings_repository: SettingsRepository = Depends(get_settings_repository),
 ) -> SettingsService:
     return SettingsService(event_repository, participant_repository, settings_repository)
+
+
+def get_draw_service(
+    event_repository: EventRepository = Depends(get_event_repository),
+    participant_repository: ParticipantRepository = Depends(get_participant_repository),
+    settings_repository: SettingsRepository = Depends(get_settings_repository),
+    draw_repository: DrawRepository = Depends(get_draw_repository),
+) -> DrawService:
+    return DrawService(
+        event_repository,
+        participant_repository,
+        settings_repository,
+        draw_repository,
+    )
 
 
 def get_current_user_id() -> str:

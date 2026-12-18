@@ -8,8 +8,8 @@ refer to code currently present, not the original project vision.
 | 1. Core matching engine | **Completed** | `constraints.py`, `graph_builder.py`, augmenting-path matching and `validator.py`; tests in `test_matching.py` | None |
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
-| 4. Backend development | **In Progress** | Health, event/participant APIs, and private wishlist APIs with Amazon search links, plus private preference and restriction APIs, are implemented; draw/reveal routes remain | Agree API assumptions; phases 1–3 |
-| 5. Database and persistence | **In Progress (temporary repositories only)** | Event, participant, wishlist, and settings repositories are process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
+| 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, and draw-generation APIs are implemented; reveal, assignment retrieval, and post-draw recovery remain | Phases 1-3 |
+| 5. Database and persistence | **In Progress (temporary repositories only)** | Event, participant, wishlist, settings, and draw repositories are process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
 | 6. Authentication, security, notifications | **Not Started** | API design documents Cognito and privacy rules; no auth or delivery code | Phases 4–5; resolve access policies |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
 | 8. Testing and deployment | **In Progress** for matching tests; **Not Started** for integration/deployment | Pure algorithm tests exist; no E2E, security, cloud deployment, monitoring, or logs | Phases 4–7 for system-level work |
@@ -65,24 +65,24 @@ atomic version transition.
 
 **Dependencies:** Phases 1–2.
 
-## Phase 4 — Backend development — In Progress 
+## Phase 4 — Backend development — In Progress
 
 **Evidence:** `backend/app/main.py` registers health, event, participant,
-wishlist, preference, and restriction routes. Their schemas, services,
-process-local repositories, and API tests exist. Preference/restriction
-endpoints validate same-event active participants and keep each participant's
-settings private at the route level. The service translates restrictions to
-directed matcher pairs and preferences to receiver-to-preferred-givers input.
+wishlist, preference, restriction, and draw routes. Their schemas, services,
+process-local repositories, and API tests exist. Draw generation uses the
+active roster and `SettingsService.matching_inputs`, validates independently,
+and returns metadata only. It checks organizer identity and expected version,
+then marks the event `drawn`. Preference/restriction endpoints validate
+same-event active participants and translate them to directed matcher inputs.
 Wishlist routes return encoded Amazon India search URLs only; they do not fetch
-Amazon product data. Draw, reveal, and assignment retrieval routes are not
-implemented. Self-withdrawal is currently supported before draw only;
-assignment-aware withdrawals cannot be persisted through the API yet.
-`backend/API_DESIGN.md` documents the contract and remaining auth/privacy limits.
+Amazon product data. Reveal and assignment retrieval routes are not
+implemented. Self-withdrawal is supported before draw only; assignment-aware
+withdrawals are not connected to API draw state. `backend/API_DESIGN.md`
+documents the contract and remaining auth/privacy limits.
 
-**Remaining:** resolve open API decisions; implement draw, reveal, assignment
-retrieval, and state-aware withdrawal service/route flows; derive identity from
-verified authentication; map `MatchingError` to structured responses; test
-without returning complete assignment mappings.
+**Remaining:** implement reveal, assignment retrieval, and state-aware
+withdrawal service/route flows; derive identity from verified authentication;
+expand structured API errors and integration tests.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
@@ -90,9 +90,9 @@ without returning complete assignment mappings.
 
 **Evidence:** process-local `InMemoryEventRepository`,
 `InMemoryParticipantRepository`, `InMemoryWishlistRepository`, and
-`InMemorySettingsRepository` exist, but there is no durable database client,
-migration, or finalized schema. Data disappears when the server process stops;
-other entities remain proposed only.
+`InMemorySettingsRepository` and `InMemoryDrawRepository` exist. There is
+no durable database client, migration, or finalized schema. Data disappears
+when the server process stops; other entities remain proposed only.
 
 **Remaining:** replace temporary event storage with local/durable persistence and choose the final database; define access
 patterns and keys; persist events, membership, private inputs, versioned draws,
@@ -124,10 +124,10 @@ assignment update handling after recovery. Confirm UI framework and auth flow.
 
 **Dependencies:** stable Phase 4 API, Phase 6 identity, persistence behavior.
 
-## Phase 8 — Testing and deployment — In Progress for unit tests; Not Started for system testing and deployment
+## Phase 8 — Testing and deployment — In Progress for unit and API tests; Not Started for system testing and deployment
 
 **Evidence:** matching, recovery, health, and event/participant/wishlist/
-preference/restriction API tests exist. The repository has no integration/E2E/security suite, deployment
+preference/restriction/draw API tests exist. The repository has no integration/E2E/security suite, deployment
 templates, monitoring, or cloud configuration. Run the complete suite after
 changes and use its current result rather than older recorded counts.
 
@@ -152,8 +152,10 @@ Add operational logging and monitoring with sensitive data redacted.
   identity. It is forgeable and does not provide production authorization.
 - All API repositories are process-local in-memory stores; state disappears on
   restart and there are no persistence transactions or multi-worker guarantees.
-- Draw, reveal, and assignment retrieval are not exposed through the API, so
-  post-draw withdrawal/recovery is not yet safely connected to API state.
+- Draw creation is exposed, but reveal and assignment retrieval are not; the
+  current withdrawal API still rejects post-draw withdrawals.
+- Draw storage uses process-local repositories and in-process locks/rollback.
+  It has no durable transaction or multi-worker atomicity guarantee.
 - Full assignment maps are returned to the trusted caller of the pure matcher
   and recovery functions; API/service boundaries must prevent broad disclosure.
 - Recovery metadata is descriptive only; it does not enforce version access.

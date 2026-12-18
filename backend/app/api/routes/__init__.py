@@ -5,5 +5,6 @@ from .events import router as events_router
 from .participants import router as participants_router
 from .wishlists import router as wishlists_router
 from .settings import router as settings_router
+from .draws import router as draws_router
 
-__all__ = ["events_router", "health_router", "participants_router", "settings_router", "wishlists_router"]
+__all__ = ["draws_router", "events_router", "health_router", "participants_router", "settings_router", "wishlists_router"]

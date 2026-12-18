@@ -1,17 +1,18 @@
 # Secret Santa, Sorted — Backend API Design
 
 This document defines the business HTTP contract. The current FastAPI app
-implements health, event, participant, wishlist, preference, and restriction
-endpoints. Storage is temporary and in memory. Authentication, durable
-persistence, draw/assignment endpoints, and notifications are not implemented.
+implements health, event, participant, wishlist, preference, restriction, and
+draw-generation endpoints. Business data is stored temporarily in memory.
+Verified authentication, durable persistence, reveal/assignment retrieval, and
+notifications are not implemented.
 
 ## 1. Current backend and matching interfaces
 
 The current backend contains the framework-independent `app/matching/`
-package and FastAPI routes for health, events, participants, wishlists, and
-participant preferences/restrictions. These business APIs use process-local
-in-memory repositories. Authentication and durable persistence are not
-implemented.
+package and FastAPI routes for health, events, participants, wishlists,
+participant preferences/restrictions, and draw generation. Business APIs use
+process-local in-memory repositories. Verified authentication and durable
+persistence are not implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -360,8 +361,10 @@ wishlist. A missing/inactive participant receives `403`; an unknown event gets
 
 **POST** `/api/v1/events/{event_id}/draws`
 
-Purpose: generate and persist a new private assignment version. The response
-contains draw metadata only, never assignments.
+Purpose: generate and persist a new private assignment version. This endpoint
+is implemented with the in-memory repositories. The response contains draw
+metadata only, never assignments. Only an organizer may call it; during local
+development this is the configured `dev_organizer_id`, not a verified identity.
 
 Request:
 
@@ -382,12 +385,17 @@ Response `201`:
 }
 ```
 
-Statuses: `201`, `401`, `403` not organizer, `404`, `409` stale version,
-wrong event state, or insufficient active participants, `422` no valid matching
-under the hard restrictions, `503` transient service failure.
+Statuses: `201`, `403` not organizer, `404` event not found, `409` stale
+version, wrong event state, or fewer than two active participants, `422` no
+valid matching under the hard restrictions, `503` draw persistence failure.
+Matching failures use FastAPI's structured detail shape, for example
+`{"detail":{"code":"matching_failed","message":"..."}}`.
 
-Authentication: required. Authorization: organizer only. The organizer does
-not receive the assignment map. A failed draw must persist no partial draw.
+Authentication: verified authentication is not implemented. The route checks
+the current development identity against the event organizer. A failed draw
+does not advance the event version or retain a draw record. The internal
+assignment map is persisted in the draw repository but is never included in
+this response.
 
 ### 3.10 Reveal a draw
 
@@ -637,7 +645,7 @@ class WishlistRequest(APIModel):
     updated_at: datetime | None
     discovery: dict[str, str]
 
-class DrawRequest(APIModel):
+class DrawCreateRequest(APIModel):
     expected_draw_version: int = Field(ge=0)
 
 class RevealRequest(APIModel):
@@ -746,10 +754,12 @@ It does not know about HTTP, Cognito, event ownership, databases, or messages.
 
 Service call flow:
 
-1. **Generate draw:** load the current active roster and private restrictions /
-   preferences; call `generate_assignment(active_ids, forbidden_pairs,
-   preferred_givers=...)`; independently validate; atomically persist the new
-   version and assignment rows with status `drawn`.
+1. **Generate draw (implemented):** load the current active roster and private
+   restrictions/preferences; call `generate_assignment(active_ids,
+   forbidden_pairs, preferred_givers=...)`; independently validate; store the
+   assignment in the internal draw repository and advance the event to status
+   `drawn` with a compare-and-set version check. In-memory locks and rollback
+   cover ordinary in-process failures, but this is not a durable transaction.
 2. **Withdraw before draw:** call `withdraw_before_draw(...)` and persist the
    returned assignment as the first version.
 3. **Withdraw while drawn/unrevealed:** call
@@ -765,10 +775,11 @@ Service call flow:
    and revealed status; return only that participant's giver row and the
    authorized recipient details.
 
-If persistence fails after matching, the service must not publish a partial
-version. Use a transaction or a versioned write protocol with compare-and-swap
-on the expected draw version. Matching failures map to `422` and must not
-persist partial assignments.
+Matching failures map to `422` and do not persist a draw. Durable deployments
+must make the event version transition and draw record atomic with a database
+transaction or a versioned write protocol using compare-and-swap. The current
+in-memory implementation cannot guarantee recovery from process termination
+between repository operations.
 
 ## 6. Security and privacy rules
 

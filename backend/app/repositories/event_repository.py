@@ -14,6 +14,10 @@ class EventRepository(Protocol):
 
     def set_active_participant_count(self, event_id: str, count: int) -> EventResponse | None: ...
 
+    def transition_to_drawn(
+        self, event_id: str, expected_draw_version: int
+    ) -> EventResponse | None: ...
+
 
 class InMemoryEventRepository:
     """Temporary process-local storage; records disappear when the process stops."""
@@ -32,5 +36,26 @@ class InMemoryEventRepository:
         if event is None:
             return None
         updated = event.model_copy(update={"active_participant_count": count})
+        self._events[event_id] = updated
+        return updated
+
+    def transition_to_drawn(
+        self, event_id: str, expected_draw_version: int
+    ) -> EventResponse | None:
+        """Atomically advance an open event to its next draw version.
+
+        Returns None if the event is absent, no longer open, or its version
+        differs from the caller's expected version.
+        """
+        event = self._events.get(event_id)
+        if (
+            event is None
+            or event.status != "open"
+            or event.draw_version != expected_draw_version
+        ):
+            return None
+        updated = event.model_copy(
+            update={"status": "drawn", "draw_version": expected_draw_version + 1}
+        )
         self._events[event_id] = updated
         return updated
