@@ -1,13 +1,17 @@
 # Secret Santa, Sorted — Backend API Design
 
-This document defines a proposed HTTP contract. It does not implement routes,
-services, authentication, persistence, or notifications.
+This document defines the business HTTP contract. The current FastAPI app
+implements `GET /health`, `POST /api/v1/events`, and
+`GET /api/v1/events/{event_id}`. Event storage is temporary and in memory;
+authentication, other business routes, durable persistence, and notifications
+are not implemented.
 
 ## 1. Current backend and matching interfaces
 
-The current backend contains `app/matching/` and its tests. It has no FastAPI
-application, service layer, authentication integration, or database repository.
-The matching code is framework independent.
+The current backend contains the framework-independent `app/matching/`
+package, a FastAPI health endpoint, and basic event create/retrieve routes backed
+by a temporary in-memory repository. Authentication and durable persistence
+are not implemented.
 
 Public matching functions exported from `app.matching`:
 

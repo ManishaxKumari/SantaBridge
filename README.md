@@ -12,20 +12,21 @@ withdrawal.
 
 The repository currently implements a Python matching package with hard
 restrictions, preference-aware matching, independent assignment validation,
-and three withdrawal workflows. Its tests run with Pytest. The project does
-not yet have an HTTP application, frontend, authentication, persistence,
-notifications, or deployment configuration.
+and three withdrawal workflows. A small FastAPI application also provides
+health checks and basic event creation/retrieval. Event storage is temporary
+and in memory. The project does not yet have a frontend, authentication,
+durable persistence, notifications, or deployment configuration.
 
 | Area | Current status | Technology / direction |
 |---|---|---|
 | Matching engine | Implemented | Python, pure functions |
-| Backend API | Contract designed, not implemented | FastAPI planned |
-| Request models | Sketched in API design, not implemented | Pydantic planned |
+| Backend API | `/health` and event create/retrieve implemented; remaining business routes planned | FastAPI |
+| Request models | Health and event schemas implemented; remaining business models planned | Pydantic |
 | Frontend | Not present | React and responsive UI planned |
-| Database | Not present | DynamoDB is a proposed AWS target; schema undecided |
-| Authentication | Not present | Amazon Cognito is a proposed target |
+| Storage | Temporary in-memory event repository; data is lost on process restart | DynamoDB is a proposed AWS target; schema undecided |
+| Authentication | Not present; event routes use a temporary local organizer identity | Amazon Cognito is a proposed target |
 | Cloud | Not configured | Amplify, API Gateway, Lambda, and DynamoDB are proposed |
-| Tests | Matching and recovery tests present | Pytest |
+| Tests | Matching, recovery, health, and event API tests present | Pytest |
 
 ## Why this project
 
@@ -67,7 +68,18 @@ not automatically see everyone else's assignments.
 └── backend/
     ├── API_DESIGN.md
     ├── app/
-    │   ├── __init__.py
+    │   ├── api/
+    │   │   ├── dependencies.py
+    │   │   └── routes/
+    │   │       ├── events.py
+    │   │       └── health.py
+    │   ├── core/config.py
+    │   ├── main.py
+    │   ├── repositories/event_repository.py
+    │   ├── schemas/
+    │   │   ├── events.py
+    │   │   └── health.py
+    │   ├── services/event_service.py
     │   └── matching/
     │       ├── __init__.py
     │       ├── constraints.py
@@ -78,6 +90,8 @@ not automatically see everyone else's assignments.
     │       └── validator.py
     ├── requirements.txt
     └── tests/
+        ├── test_events_api.py
+        ├── test_health.py
         ├── test_matching.py
         └── test_recovery.py
 ```
@@ -98,8 +112,14 @@ Run one module with `python -m pytest tests\test_matching.py -q` or
 `python -m pytest tests\test_recovery.py -q`, while `backend/` is the working
 directory so Python can import the `app` package.
 
-There is no application server to run yet. Although FastAPI and Uvicorn appear
-in `backend/requirements.txt`, no FastAPI app or route module currently exists.
+Start the local development server from `backend/` with
+`uvicorn app.main:app --reload`. The health endpoint is available at
+`http://127.0.0.1:8000/health`; Swagger UI is at `http://127.0.0.1:8000/docs`.
+Event data currently exists only in process memory and disappears when the
+server restarts. Authentication is not implemented: event creation uses the
+temporary organizer ID from `APP_DEV_ORGANIZER_ID` (default
+`local-organizer`). Do not use this setup in a deployed or shared environment.
+Participant, draw, and assignment endpoints are not implemented.
 
 ## Developer documentation
 

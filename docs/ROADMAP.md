@@ -8,8 +8,8 @@ refer to code currently present, not the original project vision.
 | 1. Core matching engine | **Completed** | `constraints.py`, `graph_builder.py`, augmenting-path matching and `validator.py`; tests in `test_matching.py` | None |
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
-| 4. Backend development | **Planned** | `API_DESIGN.md` exists; FastAPI routes, Pydantic code, services, and HTTP tests do not | Agree API assumptions; phases 1–3 |
-| 5. Database and persistence | **Not Started** | No persistence implementation or finalized schema | Phase 4 service access patterns |
+| 4. Backend development | **In Progress** | Health and event create/retrieve routes, event schemas, service, and API tests exist; remaining business routes do not | Agree API assumptions; phases 1–3 |
+| 5. Database and persistence | **In Progress (temporary repository only)** | Event repository is process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
 | 6. Authentication, security, notifications | **Not Started** | API design documents Cognito and privacy rules; no auth or delivery code | Phases 4–5; resolve access policies |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
 | 8. Testing and deployment | **In Progress** for matching tests; **Not Started** for integration/deployment | Pure algorithm tests exist; no E2E, security, cloud deployment, monitoring, or logs | Phases 4–7 for system-level work |
@@ -65,13 +65,14 @@ atomic version transition.
 
 **Dependencies:** Phases 1–2.
 
-## Phase 4 — Backend development — Planned
+## Phase 4 — Backend development — In Progress (foundation only)
 
-**Evidence:** `backend/API_DESIGN.md` contains proposed routes, model sketches,
-status codes, authorization, and service call flows. No FastAPI app or Pydantic
-source models exist.
+**Evidence:** `backend/app/main.py` registers health and event routes.
+`backend/app/schemas/` has health and event models; `event_service.py` and an
+in-memory event repository support create/retrieve. API tests cover these
+operations. Other business routes and authentication do not exist.
 
-**Remaining:** resolve open API decisions; implement route models and handlers;
+**Remaining:** resolve open API decisions; implement business route models and handlers;
 add service functions for event state, ownership, deadlines, versions, and
 privacy filtering; map `MatchingError` to structured responses; test routes and
 services without returning complete assignment mappings.
@@ -80,10 +81,11 @@ services without returning complete assignment mappings.
 
 ## Phase 5 — Database and persistence — Not Started
 
-**Evidence:** no database client, repository, migrations, or schema files exist.
-`SYSTEM_ARCHITECTURE.md` describes logical entities as proposed only.
+**Evidence:** a process-local `InMemoryEventRepository` exists for events, but
+there is no durable database client, migration, or schema. Other entities are
+still proposed only.
 
-**Remaining:** choose local persistence and final database; define access
+**Remaining:** replace temporary event storage with local/durable persistence and choose the final database; define access
 patterns and keys; persist events, membership, private inputs, versioned draws,
 assignments, and audit data; make draw and recovery writes atomic; handle
 concurrent updates and failed writes.

@@ -1,9 +1,9 @@
 # System Architecture
 
-This document separates the **implemented matching package** from the
-**proposed application architecture**. No HTTP routes, service layer, frontend,
-database, authentication, AWS integration, or notifications exist in the
-repository today.
+This document separates the **implemented matching package, health route, and
+basic event management** from the **proposed application architecture**. Event
+storage is temporary and in memory. No frontend, durable database,
+authentication, AWS integration, or notifications exist in the repository today.
 
 ## Current and proposed architecture
 
@@ -11,6 +11,10 @@ repository today.
 flowchart TD
     subgraph Current[Implemented today]
         Tests[Pytest matching and recovery tests] --> Matching[Python matching package]
+        FastAPI[FastAPI app] --> Health[Health route]
+        FastAPI --> EventRoutes[Event routes]
+        EventRoutes --> EventService[Event service]
+        EventService --> MemoryRepo[In-memory event repository]
         Matching --> Constraints[Constraint validation and candidate graph]
         Matching --> Scoring[Preference scorer]
         Matching --> Match[Augmenting path or Hungarian matcher]
@@ -41,8 +45,12 @@ deployed system. The API design is documented in
 | Component | Status | Responsibility |
 |---|---|---|
 | React frontend | Planned | Event and participant workflows; never decide assignments |
-| FastAPI routes | Planned | Parse HTTP, authenticate request context, validate schemas, map errors |
-| Service layer | Planned | Event state, ownership, versions, persistence transactions, privacy filtering |
+| FastAPI health route | Implemented | Basic process liveness only |
+| Event routes | Implemented | Create and retrieve events at `/api/v1/events` |
+| Event service | Implemented | Create IDs/timestamps, retrieve events, raise missing-event error |
+| In-memory event repository | Temporary | Process-local; all events are lost at restart |
+| Authentication | Not implemented | Local event creation uses configured development identity |
+| Other business routes/services | Planned | Participants, draw, assignment, and recovery API workflows |
 | Matching package | Implemented | Build valid edges, find assignments, validate outputs, handle withdrawals |
 | Repository/database | Planned | Persist event state and versioned data with controlled access |
 | Cognito | Proposed | Identity provider; no integration yet |

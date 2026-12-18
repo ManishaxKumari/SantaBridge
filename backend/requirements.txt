@@ -1,4 +1,8 @@
+# Runtime dependencies
 fastapi
 uvicorn
 pydantic
+
+# Development and test dependencies
 pytest
+httpx
