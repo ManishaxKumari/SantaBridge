@@ -8,13 +8,16 @@ from app.repositories.participant_repository import (
     ParticipantRepository,
 )
 from app.repositories.wishlist_repository import InMemoryWishlistRepository, WishlistRepository
+from app.repositories.settings_repository import InMemorySettingsRepository, SettingsRepository
 from app.services.event_service import EventService
 from app.services.participant_service import ParticipantService
 from app.services.wishlist_service import WishlistService
+from app.services.settings_service import SettingsService
 
 _event_repository: EventRepository = InMemoryEventRepository()
 _participant_repository: ParticipantRepository = InMemoryParticipantRepository()
 _wishlist_repository: WishlistRepository = InMemoryWishlistRepository()
+_settings_repository: SettingsRepository = InMemorySettingsRepository()
 
 
 def get_event_repository() -> EventRepository:
@@ -27,6 +30,10 @@ def get_participant_repository() -> ParticipantRepository:
 
 def get_wishlist_repository() -> WishlistRepository:
     return _wishlist_repository
+
+
+def get_settings_repository() -> SettingsRepository:
+    return _settings_repository
 
 
 def get_event_service(repository: EventRepository = Depends(get_event_repository)) -> EventService:
@@ -46,6 +53,14 @@ def get_wishlist_service(
     wishlist_repository: WishlistRepository = Depends(get_wishlist_repository),
 ) -> WishlistService:
     return WishlistService(event_repository, participant_repository, wishlist_repository)
+
+
+def get_settings_service(
+    event_repository: EventRepository = Depends(get_event_repository),
+    participant_repository: ParticipantRepository = Depends(get_participant_repository),
+    settings_repository: SettingsRepository = Depends(get_settings_repository),
+) -> SettingsService:
+    return SettingsService(event_repository, participant_repository, settings_repository)
 
 
 def get_current_user_id() -> str:

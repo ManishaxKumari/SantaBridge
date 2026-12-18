@@ -1,17 +1,17 @@
 # Secret Santa, Sorted — Backend API Design
 
 This document defines the business HTTP contract. The current FastAPI app
-implements health, event, participant, and wishlist endpoints. Event,
-participant, and wishlist storage is temporary and in memory. Authentication,
-durable persistence, draw/assignment endpoints, and notifications are not
-implemented.
+implements health, event, participant, wishlist, preference, and restriction
+endpoints. Storage is temporary and in memory. Authentication, durable
+persistence, draw/assignment endpoints, and notifications are not implemented.
 
 ## 1. Current backend and matching interfaces
 
 The current backend contains the framework-independent `app/matching/`
-package, a FastAPI health endpoint, and basic event create/retrieve routes backed
-by a temporary in-memory repository. Authentication and durable persistence
-are not implemented.
+package and FastAPI routes for health, events, participants, wishlists, and
+participant preferences/restrictions. These business APIs use process-local
+in-memory repositories. Authentication and durable persistence are not
+implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -190,7 +190,7 @@ Authentication: required. Authorization: organizer and active event members.
 The current development route has no authorization until authentication is
 integrated; it returns roster fields only and omits `user_id` and private data.
 
-### 3.5 Submit hard restrictions
+### 3.5 Submit and retrieve hard restrictions
 
 **PUT** `/api/v1/events/{event_id}/participants/me/restrictions`
 
@@ -200,10 +200,11 @@ from whom this participant does not want to receive; each becomes
 the caller does not want to gift; each becomes
 `current_participant_id -> recipient_id`.
 
-Request:
+PUT request (development identity is temporary):
 
 ```json
 {
+  "user_id": "dev-user-123",
   "forbidden_giver_ids": ["par_giver_1"],
   "forbidden_recipient_ids": ["par_recipient_1"]
 }
@@ -213,43 +214,66 @@ Response `200`:
 
 ```json
 {
+  "event_id": "evt_opaque",
   "participant_id": "par_opaque",
-  "updated": true,
-  "restriction_count": 2
+  "forbidden_giver_ids": ["par_giver_1"],
+  "forbidden_recipient_ids": ["par_recipient_1"],
+  "updated_at": "2026-12-01T12:00:00Z"
 }
 ```
 
-Statuses: `200`, `400` duplicate/conflicting shape, `401`, `403` not an active
-member, `404` event/participant ID not found, `409` event settings are frozen
-after draw generation, `422` target is not an active participant or self is
-listed.
+The PUT replaces both lists. Empty lists clear a restriction type. Duplicate,
+empty, self, cross-event, and inactive references are rejected.
 
-Authentication: required. Authorization: only the active participant may
-replace their own restrictions. Organizer cannot read or write them by default.
+`GET /api/v1/events/{event_id}/participants/me/restrictions?user_id={development_user_id}`
+returns the caller's own lists; if none were submitted, both lists are empty.
 
-### 3.6 Submit soft preferences
+Statuses: `200`, `403` caller is not active in the event, `404` event not
+found, `409` event is not open, `422` invalid or non-active referenced
+participant.
+
+Authentication: temporarily absent. `user_id` is client supplied for local
+development only; production must derive it from verified auth. The service
+maps `forbidden_giver_ids` to `(giver_id, current_participant_id)` and
+`forbidden_recipient_ids` to `(current_participant_id, recipient_id)`. Responses
+contain only the caller's settings.
+
+### 3.6 Submit and retrieve soft preferences
 
 **PUT** `/api/v1/events/{event_id}/participants/me/preferences`
 
 Purpose: replace preferred giver IDs. These are soft preferences only.
 
-Request:
+PUT request (development identity is temporary):
 
 ```json
-{ "preferred_giver_ids": ["par_giver_1", "par_giver_2"] }
+{ "user_id": "dev-user-123", "preferred_giver_ids": ["par_giver_1", "par_giver_2"] }
 ```
 
 Response `200`:
 
 ```json
-{ "participant_id": "par_opaque", "updated": true, "preference_count": 2 }
+{
+  "event_id": "evt_opaque",
+  "participant_id": "par_opaque",
+  "preferred_giver_ids": ["par_giver_1", "par_giver_2"],
+  "updated_at": "2026-12-01T12:00:00Z"
+}
 ```
 
-Statuses: `200`, `400`, `401`, `403`, `404`, `409` after draw generation,
-`422` unknown, inactive, or self giver ID.
+`GET /api/v1/events/{event_id}/participants/me/preferences?user_id={development_user_id}`
+returns the caller's own preferred giver list; if no preferences were
+submitted, the list is empty. PUT replaces the list.
 
-Authentication: required. Authorization: only the active participant may
-manage their own preferences. The organizer does not receive preference data.
+Statuses: `200`, `403` caller is not active in the event, `404` event not
+found, `409` event is not open, `422` duplicate, self, cross-event, or inactive
+giver ID.
+
+Authentication: temporarily absent. `user_id` is client supplied for local
+development only; production must derive identity from verified auth. A
+preference becomes a soft giver-to-recipient score. It cannot enable a self or
+forbidden edge because the matching engine builds candidates from hard
+constraints independently. Responses contain only the caller's preferences.
 
 ### 3.7 Submit or update a wishlist
 
@@ -564,22 +588,29 @@ class ParticipantListResponse(APIModel):
     items: list[ParticipantResponse]
     next_cursor: str | None
 
-class RestrictionUpdateResponse(APIModel):
+class ParticipantSettingsRequest(APIModel):
+    # Development only; production derives identity from verified auth.
+    user_id: OpaqueId
+
+class PreferencesUpdateRequest(ParticipantSettingsRequest):
+    preferred_giver_ids: list[OpaqueId] = Field(max_length=500)
+
+class RestrictionsUpdateRequest(ParticipantSettingsRequest):
+    forbidden_giver_ids: list[OpaqueId] = Field(max_length=500)
+    forbidden_recipient_ids: list[OpaqueId] = Field(max_length=500)
+
+class PreferencesResponse(APIModel):
+    event_id: OpaqueId
     participant_id: OpaqueId
-    updated: bool
-    restriction_count: int = Field(ge=0)
+    preferred_giver_ids: list[OpaqueId]
+    updated_at: datetime | None
 
-class PreferencesUpdateResponse(APIModel):
+class RestrictionsResponse(APIModel):
+    event_id: OpaqueId
     participant_id: OpaqueId
-    updated: bool
-    preference_count: int = Field(ge=0)
-
-class RestrictionsRequest(APIModel):
-    forbidden_giver_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
-    forbidden_recipient_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
-
-class PreferencesRequest(APIModel):
-    preferred_giver_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
+    forbidden_giver_ids: list[OpaqueId]
+    forbidden_recipient_ids: list[OpaqueId]
+    updated_at: datetime | None
 
 class WishlistItemCreate(APIModel):
     product_name: Annotated[str, Field(min_length=1, max_length=160)]
@@ -691,6 +722,8 @@ Suggested service operations:
 - `list_participants(user_id, event_id, cursor)`
 - `set_restrictions(user_id, event_id, request)`
 - `set_preferences(user_id, event_id, request)`
+- `get_my_restrictions(user_id, event_id)` and
+  `get_my_preferences(user_id, event_id)`
 - `set_wishlist(user_id, event_id, request)`
 - `get_my_wishlist(user_id, event_id)`
 - `generate_draw(user_id, event_id, expected_version)`
@@ -762,9 +795,15 @@ persist partial assignments.
    an active participant and access only that participant's record. The current
    development `user_id` body/query value is forgeable and is not an
    authorization credential; real privacy enforcement requires verified auth.
-8. **Draw atomicity:** enforce version checks and unique giver/recipient
+8. **Preference/restriction ownership:** settings routes return only the
+   participant resolved from the supplied development `user_id`. This is
+   temporary scoping, not secure authentication: another client can forge that
+   value until verified identity is integrated. References must be active
+   participants in the same event; private settings are never part of roster
+   responses.
+9. **Draw atomicity:** enforce version checks and unique giver/recipient
    constraints in storage. Never reveal a draw that is only partially written.
-9. **Opaque IDs and rate limits:** use non-sequential IDs where practical;
+10. **Opaque IDs and rate limits:** use non-sequential IDs where practical;
    apply rate limits to invitation, draw, reveal, withdrawal, and assignment
    endpoints. Return non-enumerating `404` behavior where event membership
    itself is sensitive.
