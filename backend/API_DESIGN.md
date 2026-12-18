@@ -1,0 +1,724 @@
+# Secret Santa, Sorted — Backend API Design
+
+This document defines a proposed HTTP contract. It does not implement routes,
+services, authentication, persistence, or notifications.
+
+## 1. Current backend and matching interfaces
+
+The current backend contains `app/matching/` and its tests. It has no FastAPI
+application, service layer, authentication integration, or database repository.
+The matching code is framework independent.
+
+Public matching functions exported from `app.matching`:
+
+- `generate_assignment(participants, forbidden_pairs=(), *, rng=None,
+  preferred_givers=None) -> dict[giver_id, recipient_id]`
+- `withdraw_before_draw(participants, withdrawn_participant_ids,
+  forbidden_pairs=(), *, preferred_givers=None, draw_version=0, rng=None)`
+- `withdraw_before_reveal(participants, withdrawn_participant_ids,
+  previous_assignment, forbidden_pairs=(), *, preferred_givers=None,
+  draw_version, rng=None)`
+- `recover_after_reveal(participants, withdrawn_participant_ids,
+  previous_assignment, forbidden_pairs=(), *, draw_version, rng=None)`
+- `validate_assignment(participants, assignment, forbidden_pairs=())`
+
+`forbidden_pairs` is a collection of directed `(giver_id, recipient_id)` pairs.
+`preferred_givers` is a mapping from receiver ID to preferred giver IDs. The
+recovery functions return a `WithdrawalResult` with a full assignment and
+separate metadata. That full result is for trusted service code only; it must
+not be serialized directly into a participant-facing response.
+
+## 2. API conventions
+
+- Base path: `/api/v1`.
+- JSON request/response bodies use `snake_case`.
+- IDs are opaque strings. Display names are separate fields and must not be
+  substituted for IDs in authorization checks.
+- Timestamps are ISO 8601 UTC strings.
+- Authentication is a bearer JWT issued by Amazon Cognito when auth is added.
+  The authenticated subject maps to exactly one internal `user_id`.
+- Event state is one of `open`, `drawn`, `revealed`, or `closed`. `drawn` means
+  a current assignment set exists but has not been revealed. A revealed draw
+  remains historically revealed after recovery; recovery creates a newer draw
+  version and does not erase knowledge of earlier assignments.
+- Every write that depends on a draw version accepts `expected_draw_version`
+  or a path version. The service performs a conditional state/version update
+  so concurrent requests cannot silently overwrite a newer draw.
+- Errors use `application/problem+json` with `{ "code", "message", "request_id" }`.
+  Error messages must not contain assignment pairs or private wishlist data.
+
+## 3. Endpoint contract
+
+### 3.1 Create an event
+
+**POST** `/api/v1/events`
+
+Purpose: create an event. The caller becomes its organizer.
+
+Request:
+
+```json
+{
+  "name": "Winter gift exchange",
+  "budget": { "amount": 30.00, "currency": "USD" },
+  "join_deadline": "2026-12-10T23:59:00Z",
+  "wishlist_deadline": "2026-12-15T23:59:00Z"
+}
+```
+
+Response `201`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "name": "Winter gift exchange",
+  "organizer_id": "usr_opaque",
+  "budget": { "amount": 30.00, "currency": "USD" },
+  "join_deadline": "2026-12-10T23:59:00Z",
+  "wishlist_deadline": "2026-12-15T23:59:00Z",
+  "status": "open",
+  "draw_version": 0,
+  "created_at": "2026-11-20T10:00:00Z"
+}
+```
+
+Statuses: `201`, `400` invalid fields, `401` unauthenticated, `422` invalid
+deadline/budget combination, `429` rate limited.
+
+Authentication: required. Authorization: any authenticated user may create an
+event; `organizer_id` is derived from the token, never accepted from the body.
+
+### 3.2 Fetch event details
+
+**GET** `/api/v1/events/{event_id}`
+
+Purpose: retrieve event configuration and state without private assignments,
+preferences, or wishlists.
+
+Request JSON: none.
+
+Response `200`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "name": "Winter gift exchange",
+  "organizer_id": "usr_opaque",
+  "budget": { "amount": 30.00, "currency": "USD" },
+  "join_deadline": "2026-12-10T23:59:00Z",
+  "wishlist_deadline": "2026-12-15T23:59:00Z",
+  "status": "open",
+  "active_participant_count": 8,
+  "draw_version": 0
+}
+```
+
+Statuses: `200`, `401`, `403` caller is not a member/organizer, `404` unknown
+event.
+
+Authentication: required. Authorization: organizer and active event members.
+Invitation-link preview, if needed, should be a separate limited endpoint.
+
+### 3.3 Join an event
+
+**POST** `/api/v1/events/{event_id}/participants`
+
+Purpose: join with an invitation token. The user identity comes from auth.
+
+Request:
+
+```json
+{ "invitation_token": "one_time_or_scoped_secret" }
+```
+
+Response `201`:
+
+```json
+{
+  "participant_id": "par_opaque",
+  "event_id": "evt_opaque",
+  "display_name": "Sam",
+  "status": "active",
+  "joined_at": "2026-11-21T09:00:00Z"
+}
+```
+
+Statuses: `201`, `400` malformed token, `401`, `404` event/token not found,
+`409` already joined or event not accepting members, `410` invitation/deadline
+expired.
+
+Authentication: required. Authorization: authenticated non-member with a valid
+invitation token; a user may have only one participant record per event.
+
+### 3.4 List participants
+
+**GET** `/api/v1/events/{event_id}/participants`
+
+Purpose: list roster data only. Never return restrictions, preferences,
+wishlists, giver/recipient pairs, or assignment status by participant.
+
+Request JSON: none. Optional query: `?cursor=...&limit=50`.
+
+Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "participant_id": "par_opaque",
+      "display_name": "Sam",
+      "status": "active",
+      "joined_at": "2026-11-21T09:00:00Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+Statuses: `200`, `401`, `403`, `404`, `422` invalid pagination.
+
+Authentication: required. Authorization: organizer and active event members.
+
+### 3.5 Submit hard restrictions
+
+**PUT** `/api/v1/events/{event_id}/participants/me/restrictions`
+
+Purpose: replace the caller's restrictions. `forbidden_giver_ids` means people
+from whom this participant does not want to receive; each becomes
+`giver_id -> current_participant_id`. `forbidden_recipient_ids` means people
+the caller does not want to gift; each becomes
+`current_participant_id -> recipient_id`.
+
+Request:
+
+```json
+{
+  "forbidden_giver_ids": ["par_giver_1"],
+  "forbidden_recipient_ids": ["par_recipient_1"]
+}
+```
+
+Response `200`:
+
+```json
+{
+  "participant_id": "par_opaque",
+  "updated": true,
+  "restriction_count": 2
+}
+```
+
+Statuses: `200`, `400` duplicate/conflicting shape, `401`, `403` not an active
+member, `404` event/participant ID not found, `409` event settings are frozen
+after draw generation, `422` target is not an active participant or self is
+listed.
+
+Authentication: required. Authorization: only the active participant may
+replace their own restrictions. Organizer cannot read or write them by default.
+
+### 3.6 Submit soft preferences
+
+**PUT** `/api/v1/events/{event_id}/participants/me/preferences`
+
+Purpose: replace preferred giver IDs. These are soft preferences only.
+
+Request:
+
+```json
+{ "preferred_giver_ids": ["par_giver_1", "par_giver_2"] }
+```
+
+Response `200`:
+
+```json
+{ "participant_id": "par_opaque", "updated": true, "preference_count": 2 }
+```
+
+Statuses: `200`, `400`, `401`, `403`, `404`, `409` after draw generation,
+`422` unknown, inactive, or self giver ID.
+
+Authentication: required. Authorization: only the active participant may
+manage their own preferences. The organizer does not receive preference data.
+
+### 3.7 Submit a wishlist
+
+**PUT** `/api/v1/events/{event_id}/participants/me/wishlist`
+
+Purpose: create or replace the caller's private wishlist.
+
+Request:
+
+```json
+{
+  "items": [
+    {
+      "title": "Paperback mystery novel",
+      "url": "https://example.test/item",
+      "notes": "Any edition is fine"
+    }
+  ],
+  "notes": "Please avoid scented products"
+}
+```
+
+Response `200`:
+
+```json
+{
+  "participant_id": "par_opaque",
+  "updated": true,
+  "item_count": 1,
+  "updated_at": "2026-12-01T12:00:00Z"
+}
+```
+
+Statuses: `200`, `400` invalid URL/shape, `401`, `403` not an active member,
+`404`, `409` wishlist deadline passed or event closed, `413` payload too large,
+`422` validation failure.
+
+Authentication: required. Authorization: only the participant may edit their
+wishlist. A participant may read the wishlist of their assigned recipient only
+through their own assignment response; organizer access is not implied.
+
+### 3.8 Generate a draw
+
+**POST** `/api/v1/events/{event_id}/draws`
+
+Purpose: generate and persist a new private assignment version. The response
+contains draw metadata only, never assignments.
+
+Request:
+
+```json
+{ "expected_draw_version": 0 }
+```
+
+Response `201`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "draw_version": 1,
+  "status": "drawn",
+  "participant_count": 8,
+  "reveal_eligible": true,
+  "generated_at": "2026-12-12T18:00:00Z"
+}
+```
+
+Statuses: `201`, `401`, `403` not organizer, `404`, `409` stale version,
+wrong event state, or insufficient active participants, `422` no valid matching
+under the hard restrictions, `503` transient service failure.
+
+Authentication: required. Authorization: organizer only. The organizer does
+not receive the assignment map. A failed draw must persist no partial draw.
+
+### 3.9 Reveal a draw
+
+**POST** `/api/v1/events/{event_id}/draws/{draw_version}/reveal`
+
+Purpose: mark the latest eligible draw as revealed and queue private
+participant-level notifications. It does not return assignments or notification
+messages.
+
+Request:
+
+```json
+{ "expected_draw_version": 1 }
+```
+
+Response `202`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "draw_version": 1,
+  "status": "revealed",
+  "notification_count": 8
+}
+```
+
+Statuses: `202`, `401`, `403` not organizer, `404`, `409` requested version is
+not the latest eligible version or is already revealed, `503` reveal/queue
+operation could not be committed.
+
+Authentication: required. Authorization: organizer may trigger the reveal but
+does not receive any assignment. The service queues separate private
+notifications addressed by participant ID; notification text must not include
+a new recipient name.
+
+### 3.10 Fetch the current user's assignment
+
+**GET** `/api/v1/events/{event_id}/assignments/me`
+
+Purpose: return only the authenticated participant's own assignment for the
+current revealed version.
+
+Request JSON: none.
+
+Response `200`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "draw_version": 2,
+  "giver_participant_id": "par_current_user",
+  "recipient": {
+    "participant_id": "par_recipient",
+    "display_name": "Taylor"
+  },
+  "wishlist": {
+    "items": [{ "title": "Paperback mystery novel", "url": null, "notes": null }],
+    "notes": null
+  }
+}
+```
+
+Statuses: `200`, `401`, `403` caller is not an active participant, `404`,
+`409` no draw has been revealed/current draw is not available, `410` event
+assignment access has ended.
+
+Authentication: required. Authorization: resolve the caller's participant ID
+from the token and fetch only that giver's row in the latest revealed version.
+Never accept a `giver_id` query or body parameter. Organizers use this endpoint
+only if they are themselves participants, and still see only their own row.
+Do not support a normal API route for fetching arbitrary or historical draws.
+
+### 3.11 Withdraw a participant and recover
+
+**POST** `/api/v1/events/{event_id}/participants/me/withdraw`
+
+Purpose: withdraw the caller and invoke the workflow matching the event state.
+
+Request:
+
+```json
+{
+  "expected_draw_version": 2,
+  "reason": "Unable to participate"
+}
+```
+
+`reason` is optional and should not be placed in notifications or shared event
+views without a separate policy.
+
+Response `200`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "participant_id": "par_current_user",
+  "participant_status": "withdrawn",
+  "scenario": "already_revealed",
+  "draw_version": 3,
+  "active_participant_ids": ["par_1", "par_2", "par_3"],
+  "preserved_assignment_count": 2,
+  "changed_assignment_count": 1,
+  "changed_assignment_participant_ids": ["par_3"],
+  "affected_participant_ids": ["par_1", "par_3", "par_current_user"],
+  "notification_recipient_ids": ["par_3"]
+}
+```
+
+Response includes identifiers and counts only. It must omit `assignment`, giver →
+recipient maps, new recipient IDs/names, wishlist content, and notification
+content. The caller cannot fetch another participant's assignment from this
+response.
+
+Statuses: `200`, `401`, `403` caller is not an active participant, `404`,
+`409` stale version, already withdrawn, or incompatible event state, `422` no
+valid matching remains, `503` atomic recovery persistence failed.
+
+Authentication: required. Authorization: a participant may withdraw only
+themselves through this route. If organizer-initiated removal is required,
+define a separate organizer route and audit policy rather than allowing the
+organizer to impersonate a participant.
+
+## 4. Pydantic models (proposed)
+
+These are contract sketches for later Pydantic v2 models. Route-specific
+responses can extend the shared models. `extra="forbid"` is recommended so
+clients cannot smuggle unrecognized fields into authorization-sensitive calls.
+
+```python
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Annotated
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+
+OpaqueId = Annotated[str, Field(min_length=1, max_length=128)]
+MoneyAmount = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
+
+class APIModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+class EventStatus(StrEnum):
+    OPEN = "open"
+    DRAWN = "drawn"
+    REVEALED = "revealed"
+    CLOSED = "closed"
+
+class ParticipantStatus(StrEnum):
+    ACTIVE = "active"
+    WITHDRAWN = "withdrawn"
+
+class Budget(APIModel):
+    amount: MoneyAmount
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+
+class CreateEventRequest(APIModel):
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    budget: Budget
+    join_deadline: datetime
+    wishlist_deadline: datetime
+
+class EventResponse(APIModel):
+    event_id: OpaqueId
+    name: str
+    organizer_id: OpaqueId
+    budget: Budget
+    join_deadline: datetime
+    wishlist_deadline: datetime
+    status: EventStatus
+    draw_version: int = Field(ge=0)
+    created_at: datetime
+    active_participant_count: int | None = Field(default=None, ge=0)
+
+class JoinEventRequest(APIModel):
+    invitation_token: Annotated[str, Field(min_length=16, max_length=512)]
+
+class ParticipantResponse(APIModel):
+    participant_id: OpaqueId
+    event_id: OpaqueId
+    display_name: Annotated[str, Field(min_length=1, max_length=120)]
+    status: ParticipantStatus
+    joined_at: datetime
+
+class ParticipantListResponse(APIModel):
+    items: list[ParticipantResponse]
+    next_cursor: str | None
+
+class RestrictionUpdateResponse(APIModel):
+    participant_id: OpaqueId
+    updated: bool
+    restriction_count: int = Field(ge=0)
+
+class PreferencesUpdateResponse(APIModel):
+    participant_id: OpaqueId
+    updated: bool
+    preference_count: int = Field(ge=0)
+
+class RestrictionsRequest(APIModel):
+    forbidden_giver_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
+    forbidden_recipient_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
+
+class PreferencesRequest(APIModel):
+    preferred_giver_ids: list[OpaqueId] = Field(default_factory=list, max_length=500)
+
+class WishlistItem(APIModel):
+    title: Annotated[str, Field(min_length=1, max_length=160)]
+    url: HttpUrl | None = None
+    notes: Annotated[str, Field(max_length=1000)] | None = None
+
+class WishlistRequest(APIModel):
+    items: list[WishlistItem] = Field(default_factory=list, max_length=50)
+    notes: Annotated[str, Field(max_length=3000)] | None = None
+
+class WishlistUpdateResponse(APIModel):
+    participant_id: OpaqueId
+    updated: bool
+    item_count: int = Field(ge=0)
+    updated_at: datetime
+
+class DrawRequest(APIModel):
+    expected_draw_version: int = Field(ge=0)
+
+class RevealRequest(APIModel):
+    expected_draw_version: int = Field(ge=1)
+
+class DrawResponse(APIModel):
+    event_id: OpaqueId
+    draw_version: int = Field(ge=1)
+    status: EventStatus
+    participant_count: int = Field(ge=2)
+    reveal_eligible: bool
+    generated_at: datetime
+
+class RevealResponse(APIModel):
+    event_id: OpaqueId
+    draw_version: int = Field(ge=1)
+    status: EventStatus
+    notification_count: int = Field(ge=0)
+
+class AssignedRecipient(APIModel):
+    participant_id: OpaqueId
+    display_name: str
+
+class AssignmentResponse(APIModel):
+    event_id: OpaqueId
+    draw_version: int = Field(ge=1)
+    giver_participant_id: OpaqueId
+    recipient: AssignedRecipient
+    wishlist: WishlistRequest | None
+
+class WithdrawalRequest(APIModel):
+    expected_draw_version: int = Field(ge=0)
+    reason: Annotated[str, Field(max_length=1000)] | None = None
+
+class RecoveryScenario(StrEnum):
+    BEFORE_DRAW = "before_draw"
+    DRAWN_UNREVEALED = "drawn_unrevealed"
+    ALREADY_REVEALED = "already_revealed"
+
+class WithdrawalResponse(APIModel):
+    event_id: OpaqueId
+    participant_id: OpaqueId
+    participant_status: ParticipantStatus
+    scenario: RecoveryScenario
+    previous_draw_version: int = Field(ge=0)
+    draw_version: int = Field(ge=1)
+    superseded_draw_version: int | None = Field(default=None, ge=1)
+    active_participant_ids: list[OpaqueId]
+    preserved_assignment_count: int = Field(ge=0)
+    changed_assignment_count: int = Field(ge=0)
+    changed_assignment_participant_ids: list[OpaqueId]
+    affected_participant_ids: list[OpaqueId]
+    notification_recipient_ids: list[OpaqueId]
+
+class ErrorResponse(APIModel):
+    code: str
+    message: str
+    request_id: str
+```
+
+The service—not Pydantic alone—must enforce cross-field rules: deadlines in
+order, participant IDs belong to the event, no self-targeting, event state,
+organizer membership, draw version freshness, and authorization to view a
+wishlist. Do not put full assignments into any general-purpose event, draw,
+organizer, or recovery response model.
+
+## 5. Routes, services, and matching algorithms
+
+### Route layer
+
+FastAPI routes should be thin. They parse Pydantic models, obtain the
+authenticated user ID, call one service operation, translate domain errors to
+HTTP status codes, and serialize only the route's response model. They must not
+contain matching logic or construct assignments themselves.
+
+### Service layer
+
+Suggested service operations:
+
+- `create_event(user_id, request)`
+- `get_event(user_id, event_id)`
+- `join_event(user_id, event_id, invitation_token)`
+- `list_participants(user_id, event_id, cursor)`
+- `set_restrictions(user_id, event_id, request)`
+- `set_preferences(user_id, event_id, request)`
+- `set_wishlist(user_id, event_id, request)`
+- `generate_draw(user_id, event_id, expected_version)`
+- `reveal_draw(user_id, event_id, version)`
+- `get_my_assignment(user_id, event_id)`
+- `withdraw_self(user_id, event_id, expected_version, reason)`
+
+Services enforce event state, participant ownership, invitation rules, deadline
+rules, current draw version, and storage transaction boundaries. They translate
+participant-oriented request fields into matching-layer participant IDs and
+directed edges. They never return an unfiltered repository assignment map to a
+route.
+
+### Matching/recovery layer
+
+The matching package remains pure. It accepts participant IDs, directed hard
+forbidden pairs, and receiver-to-preferred-giver mappings. It returns an
+assignment or raises `MatchingError`; recovery returns a `WithdrawalResult`.
+It does not know about HTTP, Cognito, event ownership, databases, or messages.
+
+Service call flow:
+
+1. **Generate draw:** load the current active roster and private restrictions /
+   preferences; call `generate_assignment(active_ids, forbidden_pairs,
+   preferred_givers=...)`; independently validate; atomically persist the new
+   version and assignment rows with status `drawn`.
+2. **Withdraw before draw:** call `withdraw_before_draw(...)` and persist the
+   returned assignment as the first version.
+3. **Withdraw while drawn/unrevealed:** call
+   `withdraw_before_reveal(..., previous_assignment=..., draw_version=...)`;
+   atomically mark the old version superseded and persist only the new current
+   version as reveal eligible.
+4. **Withdraw after reveal:** call
+   `recover_after_reveal(..., previous_assignment=..., draw_version=...)`;
+   persist the new version without deleting prior revealed history. Queue private
+   notifications addressed by `notification_recipient_ids`; messages may say
+   that an assignment changed but must not include the recipient's name.
+5. **Fetch assignment:** look up caller's participant ID, current event version,
+   and revealed status; return only that participant's giver row and the
+   authorized recipient details.
+
+If persistence fails after matching, the service must not publish a partial
+version. Use a transaction or a versioned write protocol with compare-and-swap
+on the expected draw version. Matching failures map to `422` and must not
+persist partial assignments.
+
+## 6. Security and privacy rules
+
+1. **Own assignment only:** `/assignments/me` derives the giver ID from the
+   authenticated subject. It must ignore/reject arbitrary giver IDs.
+2. **Organizer privacy:** organizer rights cover event administration, not
+   participants' assignments, preferences, restrictions, or wishlists. An
+   organizer who is also a participant may retrieve only their own assignment.
+3. **Latest version only:** reveal is a state transition that checks the event's
+   current draw version. Superseded versions are not revealable. Normal
+   assignment retrieval queries only the latest revealed version.
+4. **No historical assignment endpoint:** old draw versions may be retained in
+   protected audit storage, but normal APIs never return them. Any later audit
+   feature needs a separate security review and must not expose assignment
+   mappings to the organizer by default.
+5. **Notification privacy:** queue jobs address participant IDs. Notification
+   content must not contain recipient IDs, recipient names, wishlists, or the
+   assignment map. Resolve the recipient name only inside the authorized
+   participant-facing assignment page/API.
+6. **Private source data:** event detail and participant listing responses do
+   not include restrictions, preferences, or wishlists. Logs and traces must
+   redact invitation tokens, JWTs, wishlist text, and assignments.
+7. **Draw atomicity:** enforce version checks and unique giver/recipient
+   constraints in storage. Never reveal a draw that is only partially written.
+8. **Opaque IDs and rate limits:** use non-sequential IDs where practical;
+   apply rate limits to invitation, draw, reveal, withdrawal, and assignment
+   endpoints. Return non-enumerating `404` behavior where event membership
+   itself is sensitive.
+
+## 7. Assumptions and unresolved decisions
+
+- Event roles are currently organizer and participant. There is no separate
+  co-organizer or moderator role.
+- Joining uses an invitation token in the request body. Decide whether links are
+  single-use, expiring, revocable, and transferable.
+- Authentication is planned around Cognito JWTs, but claim mapping and account
+  linking are not implemented.
+- The proposed event states are `open`, `drawn`, `revealed`, and `closed`.
+  Decide how deadlines transition state and whether a revealed event can later
+  be closed while assignment retrieval remains available.
+- Restriction and preference edits freeze after draw generation. Decide whether
+  the organizer can reopen a draw before reveal and how that action is audited.
+- Wishlists are visible to a participant only after reveal, and only for their
+  assigned recipient. Confirm whether this is the desired timing.
+- Withdrawal is self-service. Decide whether organizers can remove another
+  participant and whether they need to provide a reason.
+- The current recovery functions return full assignment maps to trusted callers.
+  Decide which service boundary is trusted and ensure route code receives only
+  privacy-filtered metadata.
+- Recovery metadata uses `affected_participant_ids` for withdrawn users and
+  endpoints of changed assignment edges; notifications target active givers
+  whose recipient changed. Confirm these semantics before implementing messaging.
+- `draw_version` starts at zero and increments for each generated/recovered
+  draw. Decide whether no-op withdrawals should be rejected or idempotently
+  return the current version.
+- Decide retention and access policy for revealed draw history, audit events,
+  withdrawn participant data, and deleted accounts.
+- Budget amount/currency policy, supported currencies, invitation limits,
+  wishlist limits, pagination shape, and event deletion are provisional.
+- Notification delivery and retry semantics are intentionally deferred. Future
+  jobs must be idempotent and must not include recipient names.
