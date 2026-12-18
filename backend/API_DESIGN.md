@@ -1,18 +1,18 @@
 # Secret Santa, Sorted — Backend API Design
 
 This document defines the business HTTP contract. The current FastAPI app
-implements health, event, participant, wishlist, preference, restriction, and
-draw-generation endpoints. Business data is stored temporarily in memory.
-Verified authentication, durable persistence, reveal/assignment retrieval, and
-notifications are not implemented.
+implements health, event, participant, wishlist, preference, restriction,
+draw-generation, reveal, and own-assignment retrieval endpoints. Business data
+is stored temporarily in memory. Verified authentication, durable persistence,
+and notification delivery are not implemented.
 
 ## 1. Current backend and matching interfaces
 
 The current backend contains the framework-independent `app/matching/`
 package and FastAPI routes for health, events, participants, wishlists,
-participant preferences/restrictions, and draw generation. Business APIs use
-process-local in-memory repositories. Verified authentication and durable
-persistence are not implemented.
+participant preferences/restrictions, draw generation/reveal, and own
+assignment retrieval. Business APIs use process-local in-memory repositories.
+Verified authentication and durable persistence are not implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -51,6 +51,10 @@ not be serialized directly into a participant-facing response.
   so concurrent requests cannot silently overwrite a newer draw.
 - Errors use `application/problem+json` with `{ "code", "message", "request_id" }`.
   Error messages must not contain assignment pairs or private wishlist data.
+- Current draw, reveal, and assignment handlers use FastAPI's JSON
+  `{"detail":{"code":"...","message":"..."}}` envelope. Other earlier
+  routes may still use string-valued `detail`; standardizing all errors remains
+  future work.
 
 ## 3. Endpoint contract
 
@@ -401,9 +405,10 @@ this response.
 
 **POST** `/api/v1/events/{event_id}/draws/{draw_version}/reveal`
 
-Purpose: mark the latest eligible draw as revealed and queue private
-participant-level notifications. It does not return assignments or notification
-messages.
+Purpose: mark the latest eligible draw as revealed. This endpoint is
+implemented. It does not return assignments or send notifications. It verifies
+the stored assignment is complete, valid under the saved hard restrictions,
+and matches the current active roster before changing the event state.
 
 Request:
 
@@ -411,62 +416,65 @@ Request:
 { "expected_draw_version": 1 }
 ```
 
-Response `202`:
+Response `200`:
 
 ```json
 {
   "event_id": "evt_opaque",
   "draw_version": 1,
-  "status": "revealed",
-  "notification_count": 8
+  "status": "revealed"
 }
 ```
 
-Statuses: `202`, `401`, `403` not organizer, `404`, `409` requested version is
-not the latest eligible version or is already revealed, `503` reveal/queue
-operation could not be committed.
+Statuses: `200`, `403` not organizer, `404` event not found, `409` requested
+version is not latest, the event is in the wrong state, or the draw is missing
+or invalid. A repeated request for the same valid revealed version returns the
+same `200` response (idempotent). The previous proposed `202` plus
+`notification_count` response was changed because notification delivery is not
+part of this implementation. Structured failures use
+`{"detail":{"code":"draw_not_revealable","message":"..."}}`.
 
-Authentication: required. Authorization: organizer may trigger the reveal but
-does not receive any assignment. The service queues separate private
-notifications addressed by participant ID; notification text must not include
-a new recipient name.
+Authentication: verified authentication is not implemented. The route checks
+the configured development identity against the event organizer. The organizer
+receives no assignments. Notification delivery is not implemented.
 
 ### 3.11 Fetch the current user's assignment
 
 **GET** `/api/v1/events/{event_id}/assignments/me`
 
-Purpose: return only the authenticated participant's own assignment for the
-current revealed version.
+Purpose: return only the resolved participant's assigned recipient for the
+current revealed version. This endpoint is implemented and accepts a temporary
+development `user_id` query parameter.
 
-Request JSON: none.
+Request JSON: none. Required query parameter during local development:
+`user_id={development_user_id}`. Production must omit this client-controlled
+parameter and derive identity from authentication.
 
 Response `200`:
 
 ```json
 {
   "event_id": "evt_opaque",
-  "draw_version": 2,
-  "giver_participant_id": "par_current_user",
+  "draw_version": 1,
   "recipient": {
     "participant_id": "par_recipient",
     "display_name": "Taylor"
-  },
-  "wishlist": {
-    "items": [{ "title": "Paperback mystery novel", "url": null, "notes": null }],
-    "notes": null
   }
 }
 ```
 
-Statuses: `200`, `401`, `403` caller is not an active participant, `404`,
-`409` no draw has been revealed/current draw is not available, `410` event
-assignment access has ended.
+Statuses: `200`, `403` caller is not an active participant or has withdrawn,
+`404` event not found, `409` draw is not revealed or the latest stored draw is
+missing/invalid.
+Structured failures use `{"detail":{"code":"assignment_unavailable","message":"..."}}`.
 
-Authentication: required. Authorization: resolve the caller's participant ID
-from the token and fetch only that giver's row in the latest revealed version.
-Never accept a `giver_id` query or body parameter. Organizers use this endpoint
-only if they are themselves participants, and still see only their own row.
-Do not support a normal API route for fetching arbitrary or historical draws.
+Authentication: verified authentication is not implemented. The endpoint
+resolves the supplied `user_id` to an active event participant and returns only
+that participant's recipient. It does not accept a participant/giver selector
+or draw-version selector. Because `user_id` is client supplied, it can be
+forged; production must derive identity from a verified Cognito subject.
+Organizers who are not active participants cannot use this endpoint to view
+assignments. There is no normal API route for arbitrary or historical draws.
 
 ### 3.12 Withdraw a participant and recover
 
@@ -534,7 +542,7 @@ clients cannot smuggle unrecognized fields into authorization-sensitive calls.
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 OpaqueId = Annotated[str, Field(min_length=1, max_length=128)]
@@ -654,7 +662,7 @@ class RevealRequest(APIModel):
 class DrawResponse(APIModel):
     event_id: OpaqueId
     draw_version: int = Field(ge=1)
-    status: EventStatus
+    status: Literal["drawn"] = "drawn"
     participant_count: int = Field(ge=2)
     reveal_eligible: bool
     generated_at: datetime
@@ -662,8 +670,7 @@ class DrawResponse(APIModel):
 class RevealResponse(APIModel):
     event_id: OpaqueId
     draw_version: int = Field(ge=1)
-    status: EventStatus
-    notification_count: int = Field(ge=0)
+    status: Literal["revealed"] = "revealed"
 
 class AssignedRecipient(APIModel):
     participant_id: OpaqueId
@@ -672,9 +679,7 @@ class AssignedRecipient(APIModel):
 class AssignmentResponse(APIModel):
     event_id: OpaqueId
     draw_version: int = Field(ge=1)
-    giver_participant_id: OpaqueId
     recipient: AssignedRecipient
-    wishlist: WishlistRequest | None
 
 class WithdrawalRequest(APIModel):
     user_id: OpaqueId  # Development only; production derives this from verified auth.
@@ -766,14 +771,21 @@ Service call flow:
    `withdraw_before_reveal(..., previous_assignment=..., draw_version=...)`;
    atomically mark the old version superseded and persist only the new current
    version as reveal eligible.
-4. **Withdraw after reveal:** call
+4. **Reveal draw (implemented):** verify the event is on the latest `drawn`
+   version, load the corresponding stored record, confirm its participant set
+   matches the active roster, independently validate the assignment against
+   stored hard restrictions, then transition event status to `revealed`. A
+   repeated reveal for that same valid version returns the same success body.
+5. **Withdraw after reveal:** call
    `recover_after_reveal(..., previous_assignment=..., draw_version=...)`;
    persist the new version without deleting prior revealed history. Queue private
    notifications addressed by `notification_recipient_ids`; messages may say
    that an assignment changed but must not include the recipient's name.
-5. **Fetch assignment:** look up caller's participant ID, current event version,
-   and revealed status; return only that participant's giver row and the
-   authorized recipient details.
+6. **Fetch assignment (implemented):** resolve the current development
+   `user_id` to an active participant, load only the event's latest revealed
+   draw, validate the stored record, and return only that participant's
+   assigned recipient ID and display name. Production must replace the
+   supplied `user_id` with the verified authentication subject.
 
 Matching failures map to `422` and do not persist a draw. Durable deployments
 must make the event version transition and draw record atomic with a database
@@ -783,14 +795,17 @@ between repository operations.
 
 ## 6. Security and privacy rules
 
-1. **Own assignment only:** `/assignments/me` derives the giver ID from the
-   authenticated subject. It must ignore/reject arbitrary giver IDs.
+1. **Own assignment only:** `/assignments/me` has no giver/participant selector
+   and returns the row for the participant resolved from the caller identity.
+   Currently that identity is a forgeable development `user_id`; production
+   must derive it from the verified authentication subject.
 2. **Organizer privacy:** organizer rights cover event administration, not
    participants' assignments, preferences, restrictions, or wishlists. An
    organizer who is also a participant may retrieve only their own assignment.
 3. **Latest version only:** reveal is a state transition that checks the event's
    current draw version. Superseded versions are not revealable. Normal
-   assignment retrieval queries only the latest revealed version.
+   assignment retrieval has no version parameter and queries only the latest
+   revealed version.
 4. **No historical assignment endpoint:** old draw versions may be retained in
    protected audit storage, but normal APIs never return them. Any later audit
    feature needs a separate security review and must not expose assignment

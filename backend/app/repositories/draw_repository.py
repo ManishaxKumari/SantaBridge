@@ -12,6 +12,8 @@ class StoredDraw:
 
     event_id: str
     draw_version: int
+    participant_ids: tuple[str, ...]
+    forbidden_pairs: tuple[tuple[str, str], ...]
     assignment: dict[str, str]
     generated_at: datetime
 
@@ -39,6 +41,8 @@ class InMemoryDrawRepository:
             self._draws[key] = StoredDraw(
                 event_id=draw.event_id,
                 draw_version=draw.draw_version,
+                participant_ids=tuple(draw.participant_ids),
+                forbidden_pairs=tuple(draw.forbidden_pairs),
                 assignment=dict(draw.assignment),
                 generated_at=draw.generated_at,
             )
@@ -51,6 +55,8 @@ class InMemoryDrawRepository:
             return StoredDraw(
                 event_id=draw.event_id,
                 draw_version=draw.draw_version,
+                participant_ids=tuple(draw.participant_ids),
+                forbidden_pairs=tuple(draw.forbidden_pairs),
                 assignment=dict(draw.assignment),
                 generated_at=draw.generated_at,
             )

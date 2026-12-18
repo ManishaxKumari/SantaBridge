@@ -18,6 +18,10 @@ class EventRepository(Protocol):
         self, event_id: str, expected_draw_version: int
     ) -> EventResponse | None: ...
 
+    def transition_to_revealed(
+        self, event_id: str, draw_version: int
+    ) -> EventResponse | None: ...
+
 
 class InMemoryEventRepository:
     """Temporary process-local storage; records disappear when the process stops."""
@@ -57,5 +61,20 @@ class InMemoryEventRepository:
         updated = event.model_copy(
             update={"status": "drawn", "draw_version": expected_draw_version + 1}
         )
+        self._events[event_id] = updated
+        return updated
+
+    def transition_to_revealed(
+        self, event_id: str, draw_version: int
+    ) -> EventResponse | None:
+        """Mark the current drawn version revealed, if it is still eligible."""
+        event = self._events.get(event_id)
+        if (
+            event is None
+            or event.status != "drawn"
+            or event.draw_version != draw_version
+        ):
+            return None
+        updated = event.model_copy(update={"status": "revealed"})
         self._events[event_id] = updated
         return updated
