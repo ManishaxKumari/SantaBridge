@@ -23,6 +23,10 @@ dist/
 .env.*
 !.env.example
 
+# Optional local DynamoDB emulator setup
+/backend/docker-compose.dynamodb.yml
+/backend/scripts/create_local_dynamodb_table.py
+
 # Editor and operating system files
 .vscode/
 .idea/

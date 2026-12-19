@@ -1,8 +1,59 @@
-"""Event repository contract and temporary in-memory implementation."""
+"""Event repository contract and memory/DynamoDB implementations."""
 
+from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Protocol
 
+from botocore.exceptions import ClientError
+
 from app.schemas.events import EventResponse
+
+
+def _event_item(event: EventResponse) -> dict[str, object]:
+    return {
+        "PK": f"EVENT#{event.event_id}",
+        "SK": "META",
+        "entity_type": "EVENT",
+        "event_id": event.event_id,
+        "name": event.name,
+        "organizer_id": event.organizer_id,
+        "budget_amount": event.budget.amount,
+        "budget_currency": event.budget.currency,
+        "join_deadline": event.join_deadline.isoformat(),
+        "join_deadline_epoch": Decimal(str(event.join_deadline.timestamp())),
+        "wishlist_deadline": event.wishlist_deadline.isoformat(),
+        "status": event.status,
+        "draw_version": event.draw_version,
+        "created_at": event.created_at.isoformat(),
+        "updated_at": event.created_at.isoformat(),
+        "active_participant_count": event.active_participant_count or 0,
+        "participant_revision": 0,
+    }
+
+
+def _event_from_item(item: dict[str, object]) -> EventResponse:
+    return EventResponse(
+        event_id=str(item["event_id"]),
+        name=str(item["name"]),
+        organizer_id=str(item["organizer_id"]),
+        budget={
+            "amount": item["budget_amount"],
+            "currency": str(item["budget_currency"]),
+        },
+        join_deadline=datetime.fromisoformat(str(item["join_deadline"])),
+        wishlist_deadline=datetime.fromisoformat(str(item["wishlist_deadline"])),
+        status=str(item["status"]),
+        draw_version=int(item["draw_version"]),
+        created_at=datetime.fromisoformat(str(item["created_at"])),
+        active_participant_count=int(item.get("active_participant_count", 0)),
+    )
+
+
+def _is_conditional_failure(error: ClientError) -> bool:
+    return error.response.get("Error", {}).get("Code") in {
+        "ConditionalCheckFailedException",
+        "TransactionCanceledException",
+    }
 
 
 class EventRepository(Protocol):
@@ -25,7 +76,6 @@ class EventRepository(Protocol):
     def advance_after_recovery(
         self, event_id: str, expected_draw_version: int, expected_status: str
     ) -> EventResponse | None: ...
-
 
 class InMemoryEventRepository:
     """Temporary process-local storage; records disappear when the process stops."""
@@ -100,3 +150,125 @@ class InMemoryEventRepository:
         )
         self._events[event_id] = updated
         return updated
+
+
+class DynamoDBEventRepository:
+    """DynamoDB adapter for the existing event repository contract."""
+
+    def __init__(self, table) -> None:
+        self._table = table
+
+    def add(self, event: EventResponse) -> None:
+        # Keep the in-memory repository's existing upsert semantics.
+        self._table.put_item(Item=_event_item(event))
+
+    def get(self, event_id: str) -> EventResponse | None:
+        result = self._table.get_item(
+            Key={"PK": f"EVENT#{event_id}", "SK": "META"},
+            ConsistentRead=True,
+        )
+        item = result.get("Item")
+        return _event_from_item(item) if item else None
+
+    def get_participant_revision(self, event_id: str) -> int:
+        item = self._table.get_item(
+            Key={"PK": f"EVENT#{event_id}", "SK": "META"},
+            ConsistentRead=True,
+        ).get("Item")
+        if item is None:
+            return -1
+        return int(item.get("participant_revision", 0))
+
+    def set_active_participant_count(
+        self, event_id: str, count: int
+    ) -> EventResponse | None:
+        try:
+            result = self._table.update_item(
+                Key={"PK": f"EVENT#{event_id}", "SK": "META"},
+                UpdateExpression="SET active_participant_count = :count, updated_at = :updated_at",
+                ConditionExpression="attribute_exists(PK) AND entity_type = :event",
+                ExpressionAttributeValues={
+                    ":count": count,
+                    ":event": "EVENT",
+                    ":updated_at": datetime.now(timezone.utc).isoformat(),
+                },
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _event_from_item(result["Attributes"])
+
+    def transition_to_drawn(
+        self, event_id: str, expected_draw_version: int
+    ) -> EventResponse | None:
+        return self._transition(
+            event_id,
+            update_expression="SET #status = :drawn, draw_version = :next_version",
+            condition_expression="#status = :open AND draw_version = :expected",
+            values={
+                ":drawn": "drawn",
+                ":next_version": expected_draw_version + 1,
+                ":open": "open",
+                ":expected": expected_draw_version,
+            },
+            names={"#status": "status"},
+        )
+
+    def transition_to_revealed(
+        self, event_id: str, draw_version: int
+    ) -> EventResponse | None:
+        return self._transition(
+            event_id,
+            update_expression="SET #status = :revealed",
+            condition_expression="#status = :drawn AND draw_version = :version",
+            values={":revealed": "revealed", ":drawn": "drawn", ":version": draw_version},
+            names={"#status": "status"},
+        )
+
+    def advance_after_recovery(
+        self, event_id: str, expected_draw_version: int, expected_status: str
+    ) -> EventResponse | None:
+        if expected_status not in {"drawn", "revealed"}:
+            return None
+        return self._transition(
+            event_id,
+            update_expression="SET draw_version = :next_version",
+            condition_expression="#status = :status AND draw_version = :expected",
+            values={
+                ":next_version": expected_draw_version + 1,
+                ":status": expected_status,
+                ":expected": expected_draw_version,
+            },
+            names={"#status": "status"},
+        )
+
+    def _transition(
+        self,
+        event_id: str,
+        *,
+        update_expression: str,
+        condition_expression: str,
+        values: dict[str, object],
+        names: dict[str, str],
+    ) -> EventResponse | None:
+        try:
+            values = {**values, ":event": "EVENT", ":updated_at": datetime.now(timezone.utc).isoformat()}
+            update_expression = f"{update_expression}, updated_at = :updated_at"
+            result = self._table.update_item(
+                Key={"PK": f"EVENT#{event_id}", "SK": "META"},
+                UpdateExpression=update_expression,
+                ConditionExpression=(
+                    f"attribute_exists(PK) AND entity_type = :event AND "
+                    f"({condition_expression})"
+                ),
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return None
+            raise
+        return _event_from_item(result["Attributes"])

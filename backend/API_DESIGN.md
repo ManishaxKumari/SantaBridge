@@ -3,18 +3,22 @@
 This document defines the business HTTP contract. The current FastAPI app
 implements health, event, participant, wishlist, preference, restriction,
 draw-generation, reveal, own-assignment retrieval, and participant withdrawal/
-recovery endpoints. Business data is stored temporarily in memory. Verified
-authentication, durable persistence, and notification delivery are not
-implemented.
+recovery endpoints. Events, Participants, Draws, Assignments, reveal state, and
+recovery idempotency metadata can use DynamoDB repositories. Wishlist and
+current preference/restriction repositories remain process-local; draw-time
+inputs are captured in the draw version for recovery. Verified authentication
+and notification delivery are not implemented. The `SantaBridgeCore` table is
+provisioned in `ap-south-1`; API hosting and other AWS integrations are not deployed.
 
 ## 1. Current backend and matching interfaces
 
 The current backend contains the framework-independent `app/matching/`
 package and FastAPI routes for health, events, participants, wishlists,
 participant preferences/restrictions, draw generation/reveal, own-assignment
-retrieval, and participant withdrawal/recovery. Business APIs use process-local
-in-memory repositories. Verified authentication and durable persistence are
-not implemented.
+retrieval, and participant withdrawal/recovery. Event, participant, and draw
+repositories are selectable between in-memory and DynamoDB implementations.
+Wishlist and current settings repositories remain process-local. Verified
+authentication and persistent wishlist/current settings are not implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -35,6 +39,22 @@ Public matching functions exported from `app.matching`:
 recovery functions return a `WithdrawalResult` with a full assignment and
 separate metadata. That full result is for trusted service code only; it must
 not be serialized directly into a participant-facing response.
+
+
+### Event, Participant, and Draw persistence configuration (implemented)
+
+The existing Event and Participant API paths and Pydantic request/response
+shapes are unchanged. `STORAGE_BACKEND=memory` (default) selects the existing
+in-memory adapters. `STORAGE_BACKEND=dynamodb` selects DynamoDB adapters for
+Events, Participants, and Draws; they share `DYNAMODB_TABLE_NAME` (default
+`SantaBridgeCore`) and use `AWS_REGION` (default `ap-south-1`) plus optional
+`DYNAMODB_ENDPOINT_URL`. Credentials use boto3's standard provider chain; no
+keys are embedded in code. Participant join writes the member row, duplicate
+membership guard, participant-ID lookup, and event active-count increment in
+one conditional transaction. Draw headers, assignment rows, version state,
+and recovery metadata also persist. Wishlist and current settings data do not
+survive a restart; hard restrictions and soft preferences used by a draw are
+captured in its version record so recovery retains those rules.
 
 ## 2. API conventions
 
@@ -782,10 +802,11 @@ Service call flow:
 
 1. **Generate draw (implemented):** load the current active roster and private
    restrictions/preferences; call `generate_assignment(active_ids,
-   forbidden_pairs, preferred_givers=...)`; independently validate; store the
-   assignment in the internal draw repository and advance the event to status
-   `drawn` with a compare-and-set version check. In-memory locks and rollback
-   cover ordinary in-process failures, but this is not a durable transaction.
+   forbidden_pairs, preferred_givers=...)`; independently validate; stage a
+   draw header and one conditional assignment row per giver; verify the exact
+   giver set/count; then conditionally publish the version and event pointer.
+   DynamoDB mode uses a conditional transaction; memory mode retains its
+   in-process lock/rollback behavior.
 2. **Withdraw before draw (implemented):** retain the existing participant
    service behavior: mark the caller withdrawn and update the active count.
 3. **Withdraw while drawn/unrevealed (implemented):** call
@@ -806,17 +827,22 @@ Service call flow:
    information cannot be made secret again. Notification delivery is not
    implemented.
 6. **Fetch assignment (implemented):** resolve the current development
-   `user_id` to an active participant, load only the event's latest revealed
-   draw, validate the stored record, and return only that participant's
-   assigned recipient ID and display name. Production must replace the
-   supplied `user_id` with the verified authentication subject.
+   `user_id` to an active participant, verify the latest revealed draw header
+   and active roster, read only that giver's assignment row, validate that the
+   recipient is active and the edge is neither self nor forbidden, and return
+   that recipient's ID and display name. The full mapping was validated before
+   publication. Production must replace supplied `user_id` with the verified
+   authentication subject.
 
-Matching and recovery failures map to `422` and do not commit a partial draw,
-withdrawal, or recovery version. Durable deployments
-must make the event version transition and draw record atomic with a database
-transaction or a versioned write protocol using compare-and-swap. The current
-in-memory implementation cannot guarantee recovery from process termination
-between repository operations.
+Matching and recovery failures map to `422` and do not publish a partial draw
+or recovery version. DynamoDB recovery stages assignment rows, then atomically
+updates the event version/count, participant withdrawal status, new/old draw
+state, and safe recovery record. Caught failures trigger best-effort cleanup.
+If the process stops before cleanup, incomplete staging stays unreadable and
+can be removed by an explicit maintenance operation after its 24-hour expiry;
+cleanup is not automatically scheduled. DynamoDB transactions remain small (2 actions for
+draw publication, 2 for reveal, and 5 for recovery), independent of participant
+count. Memory mode does not provide multi-process or restart guarantees.
 
 ## 6. Security and privacy rules
 

@@ -19,6 +19,10 @@ class Settings:
     environment: str = "development"
     debug: bool = False
     dev_organizer_id: str = "local-organizer"
+    storage_backend: str = "memory"
+    aws_region: str = "ap-south-1"
+    dynamodb_endpoint_url: str | None = None
+    dynamodb_table_name: str = "SantaBridgeCore"
 
 
 @lru_cache(maxsize=1)
@@ -30,4 +34,8 @@ def get_settings() -> Settings:
         environment=os.getenv("APP_ENV", "development"),
         debug=_env_bool("APP_DEBUG", False),
         dev_organizer_id=os.getenv("APP_DEV_ORGANIZER_ID", "local-organizer"),
+        storage_backend=os.getenv("STORAGE_BACKEND", "memory").strip().lower(),
+        aws_region=os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "ap-south-1")),
+        dynamodb_endpoint_url=os.getenv("DYNAMODB_ENDPOINT_URL") or None,
+        dynamodb_table_name=os.getenv("DYNAMODB_TABLE_NAME", "SantaBridgeCore"),
     )

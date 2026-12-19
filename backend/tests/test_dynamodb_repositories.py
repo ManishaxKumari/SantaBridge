@@ -1,0 +1,281 @@
+from datetime import datetime, timedelta, timezone
+
+import boto3
+import pytest
+from fastapi.testclient import TestClient
+from moto import mock_aws
+
+from app.api.dependencies import get_event_repository, get_participant_repository
+from app.core.config import get_settings
+from app.main import app
+from app.repositories.event_repository import (
+    DynamoDBEventRepository,
+)
+from app.repositories.participant_repository import (
+    DuplicateMembershipError,
+    DynamoDBParticipantRepository,
+    ParticipantRepositoryConflictError,
+)
+from app.schemas.events import EventResponse
+from app.schemas.participants import ParticipantResponse
+
+
+@pytest.fixture
+def dynamodb_repositories():
+    with mock_aws():
+        resource = boto3.resource("dynamodb", region_name="us-east-1")
+        table = resource.create_table(
+            TableName="SantaBridgeCore",
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "PK", "AttributeType": "S"},
+                {"AttributeName": "SK", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        table.wait_until_exists()
+        yield table
+
+
+def make_event(event_id="evt_test"):
+    now = datetime.now(timezone.utc)
+    return EventResponse(
+        event_id=event_id,
+        name="Dynamo test event",
+        organizer_id="organizer-1",
+        budget={"amount": "35.50", "currency": "INR"},
+        join_deadline=now + timedelta(days=2),
+        wishlist_deadline=now + timedelta(days=4),
+        created_at=now,
+        active_participant_count=0,
+    )
+
+
+def make_participant(event_id="evt_test", participant_id="par_test", name="Alex"):
+    return ParticipantResponse(
+        participant_id=participant_id,
+        event_id=event_id,
+        display_name=name,
+        status="active",
+        joined_at=datetime.now(timezone.utc),
+    )
+
+
+def test_event_create_retrieval_and_new_repository_instance(dynamodb_repositories):
+    first = DynamoDBEventRepository(dynamodb_repositories)
+    event = make_event()
+    first.add(event)
+
+    second = DynamoDBEventRepository(dynamodb_repositories)
+    assert second.get(event.event_id) == event
+    assert second.get("evt_missing") is None
+
+
+def test_event_status_and_version_transitions_are_conditional(dynamodb_repositories):
+    events = DynamoDBEventRepository(dynamodb_repositories)
+    events.add(make_event())
+
+    drawn = events.transition_to_drawn("evt_test", 0)
+    assert drawn is not None
+    assert (drawn.status, drawn.draw_version) == ("drawn", 1)
+    assert events.transition_to_drawn("evt_test", 0) is None
+
+    revealed = events.transition_to_revealed("evt_test", 1)
+    assert revealed is not None
+    assert revealed.status == "revealed"
+    recovered = events.advance_after_recovery("evt_test", 1, "revealed")
+    assert recovered is not None
+    assert (recovered.status, recovered.draw_version) == ("revealed", 2)
+
+
+def test_event_count_update_and_missing_event(dynamodb_repositories):
+    events = DynamoDBEventRepository(dynamodb_repositories)
+    events.add(make_event())
+    updated = events.set_active_participant_count("evt_test", 4)
+    assert updated is not None
+    assert updated.active_participant_count == 4
+    assert events.set_active_participant_count("evt_missing", 0) is None
+
+
+def test_participant_join_list_and_lookup_survive_new_repository_instance(
+    dynamodb_repositories,
+):
+    events = DynamoDBEventRepository(dynamodb_repositories)
+    events.add(make_event())
+    first = DynamoDBParticipantRepository(dynamodb_repositories)
+    participant = make_participant()
+    first.add(participant, "user-1")
+
+    second = DynamoDBParticipantRepository(dynamodb_repositories)
+    assert second.get_by_user("evt_test", "user-1") == participant
+    assert second.list_by_event("evt_test") == [participant]
+    assert DynamoDBEventRepository(dynamodb_repositories).get(
+        "evt_test"
+    ).active_participant_count == 1
+
+
+def test_duplicate_event_membership_is_conditionally_rejected(dynamodb_repositories):
+    DynamoDBEventRepository(dynamodb_repositories).add(make_event())
+    participants = DynamoDBParticipantRepository(dynamodb_repositories)
+    participants.add(make_participant(), "user-1")
+
+    with pytest.raises(DuplicateMembershipError):
+        participants.add(make_participant("evt_test", "par_second"), "user-1")
+
+    assert len(participants.list_by_event("evt_test")) == 1
+    assert DynamoDBEventRepository(dynamodb_repositories).get(
+        "evt_test"
+    ).active_participant_count == 1
+
+
+def test_one_user_can_join_multiple_events(dynamodb_repositories):
+    events = DynamoDBEventRepository(dynamodb_repositories)
+    events.add(make_event("evt_one"))
+    events.add(make_event("evt_two"))
+    participants = DynamoDBParticipantRepository(dynamodb_repositories)
+    first = make_participant("evt_one", "par_one", "Alex")
+    second = make_participant("evt_two", "par_two", "Alex")
+    participants.add(first, "user-shared")
+    participants.add(second, "user-shared")
+
+    assert participants.get_by_user("evt_one", "user-shared") == first
+    assert participants.get_by_user("evt_two", "user-shared") == second
+    assert participants.list_by_event("evt_one") == [first]
+    assert participants.list_by_event("evt_two") == [second]
+
+
+def test_participant_withdrawal_persists_status_and_decrements_event_count(
+    dynamodb_repositories,
+):
+    DynamoDBEventRepository(dynamodb_repositories).add(make_event())
+    first = DynamoDBParticipantRepository(dynamodb_repositories)
+    participant = make_participant()
+    first.add(participant, "user-1")
+
+    withdrawn = first.set_status(participant.participant_id, "withdrawn")
+    assert withdrawn is not None
+    assert withdrawn.status == "withdrawn"
+
+    second = DynamoDBParticipantRepository(dynamodb_repositories)
+    assert second.get_by_user("evt_test", "user-1").status == "withdrawn"
+    assert second.list_by_event("evt_test")[0].status == "withdrawn"
+    assert DynamoDBEventRepository(dynamodb_repositories).get(
+        "evt_test"
+    ).active_participant_count == 0
+    stored = dynamodb_repositories.get_item(
+        Key={"PK": "EVENT#evt_test", "SK": "MEMBER#par_test"},
+        ConsistentRead=True,
+    )["Item"]
+    assert stored["withdrawn_at"]
+    assert stored["updated_at"]
+    # A retry is idempotent and must not decrement the count a second time.
+    assert first.set_status(participant.participant_id, "withdrawn") == withdrawn
+    assert DynamoDBEventRepository(dynamodb_repositories).get(
+        "evt_test"
+    ).active_participant_count == 0
+
+    reactivated = first.set_status(participant.participant_id, "active")
+    assert reactivated is not None and reactivated.status == "active"
+    stored = dynamodb_repositories.get_item(
+        Key={"PK": "EVENT#evt_test", "SK": "MEMBER#par_test"},
+        ConsistentRead=True,
+    )["Item"]
+    assert "withdrawn_at" not in stored
+    assert DynamoDBEventRepository(dynamodb_repositories).get(
+        "evt_test"
+    ).active_participant_count == 1
+
+
+def test_missing_participant_and_join_without_event(dynamodb_repositories):
+    participants = DynamoDBParticipantRepository(dynamodb_repositories)
+    assert participants.get_by_user("evt_missing", "user-1") is None
+    assert participants.list_by_event("evt_missing") == []
+    assert participants.set_status("par_missing", "withdrawn") is None
+
+    with pytest.raises(ParticipantRepositoryConflictError):
+        participants.add(make_participant(event_id="evt_missing"), "user-1")
+
+
+def test_environment_configuration_selects_dynamodb_repositories(
+    dynamodb_repositories, monkeypatch
+):
+    from app.api import dependencies
+
+    monkeypatch.setenv("STORAGE_BACKEND", "dynamodb")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    monkeypatch.setenv("DYNAMODB_ENDPOINT_URL", "http://localhost:8001")
+    monkeypatch.setenv("DYNAMODB_TABLE_NAME", "SantaBridgeCore")
+    get_settings.cache_clear()
+    observed_settings = {}
+
+    class FakeResource:
+        def Table(self, name):
+            observed_settings["table_name"] = name
+            return dynamodb_repositories
+
+    def fake_resource(settings):
+        observed_settings["region"] = settings.aws_region
+        observed_settings["endpoint"] = settings.dynamodb_endpoint_url
+        return FakeResource()
+
+    monkeypatch.setattr(dependencies, "create_dynamodb_resource", fake_resource)
+    try:
+        event_repository, participant_repository = (
+            dependencies._build_event_and_participant_repositories()
+        )
+        assert isinstance(event_repository, DynamoDBEventRepository)
+        assert isinstance(participant_repository, DynamoDBParticipantRepository)
+        assert observed_settings == {
+            "region": "us-west-2",
+            "endpoint": "http://localhost:8001",
+            "table_name": "SantaBridgeCore",
+        }
+    finally:
+        get_settings.cache_clear()
+
+
+def test_event_and_participant_api_contract_with_dynamodb_repositories(
+    dynamodb_repositories,
+):
+    events = DynamoDBEventRepository(dynamodb_repositories)
+    participants = DynamoDBParticipantRepository(dynamodb_repositories)
+    app.dependency_overrides[get_event_repository] = lambda: events
+    app.dependency_overrides[get_participant_repository] = lambda: participants
+    now = datetime.now(timezone.utc)
+    payload = {
+        "name": "API Dynamo event",
+        "budget": {"amount": "25.00", "currency": "INR"},
+        "join_deadline": (now + timedelta(days=2)).isoformat(),
+        "wishlist_deadline": (now + timedelta(days=4)).isoformat(),
+    }
+    try:
+        with TestClient(app) as client:
+            created = client.post("/api/v1/events", json=payload)
+            assert created.status_code == 201
+            event_id = created.json()["event_id"]
+            joined = client.post(
+                f"/api/v1/events/{event_id}/join",
+                json={"user_id": "user-api", "display_name": "Casey"},
+            )
+            assert joined.status_code == 201
+            assert joined.json()["display_name"] == "Casey"
+            assert client.get(
+                f"/api/v1/events/{event_id}/participants"
+            ).json()["items"][0]["participant_id"] == joined.json()["participant_id"]
+            assert client.get(f"/api/v1/events/{event_id}").json()[
+                "active_participant_count"
+            ] == 1
+            withdrawn = client.post(
+                f"/api/v1/events/{event_id}/participants/me/withdraw",
+                json={"user_id": "user-api"},
+            )
+            assert withdrawn.status_code == 200
+            assert withdrawn.json()["status"] == "withdrawn"
+            assert client.get(f"/api/v1/events/{event_id}").json()[
+                "active_participant_count"
+            ] == 0
+    finally:
+        app.dependency_overrides.clear()

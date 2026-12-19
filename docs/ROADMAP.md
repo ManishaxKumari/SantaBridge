@@ -9,10 +9,10 @@ refer to code currently present, not the original project vision.
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, own-assignment, and post-draw recovery APIs are implemented | Phases 1-3 |
-| 5. Database and persistence | **Design drafted; implementation not started** | `DATABASE_DESIGN.md` proposes Core and Private DynamoDB tables, access patterns, staging/publish transactions, and migration; all current repositories remain in-memory | Phase 4 service boundaries and product decisions |
+| 5. Database and persistence | **In Progress: Events/Participants/Draws implemented** | DynamoDB adapters, staged draw publication, atomic reveal/recovery, Moto tests, and live AWS verification exist; wishlist and current settings remain in-memory | Phase 4 contracts; validate DynamoDB Local |
 | 6. Authentication, security, notifications | **Design drafted; implementation not started** | Cognito identity mapping, event-scoped phone/address consent rules, and notification outbox are specified in API/database design; no integrations exist | Phases 4-5; product privacy decisions |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
-| 8. Testing and deployment | **In Progress** for matching and API tests; **Not Started** for system testing/deployment | Matching, recovery, and API tests exist; no E2E, security, cloud deployment, monitoring, or logs | Phases 4-7 |
+| 8. Testing and deployment | **In Progress** for unit/API/Moto repository tests; **Not Started** for DynamoDB Local, E2E, security, and deployment | Matching, recovery, API, and DynamoDB repository tests exist; no cloud deployment, monitoring, or logs | Phases 4-7 |
 
 ## Phase 1 — Core matching engine — Completed
 
@@ -78,34 +78,45 @@ pre-reveal rematching and post-reveal minimum-change recovery. It preserves old
 draw records, marks versions superseded, advances event state/version, excludes
 withdrawn participants, and returns safe change and notification-candidate IDs.
 Repeated post-draw requests replay stored metadata instead of making another
-draw. All routes use development identity and in-memory repositories.
+draw. All routes use development identity. Event, participant, and draw repositories can use DynamoDB; wishlist and current settings remain in memory.
 `backend/API_DESIGN.md` documents the contract and remaining limitations.
 
-**Remaining:** derive identity from verified authentication; replace in-memory
-state with durable atomic persistence; extend structured errors and integration
-tests.
+**Remaining:** derive identity from verified authentication; persist wishlist
+and current settings; extend structured errors and integration tests.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
-## Phase 5 - Database and persistence - Design drafted; implementation not started
+## Phase 5 - Database and persistence - In Progress: Events/Participants/Draws implemented
 
-**Evidence:** `DATABASE_DESIGN.md` contains a proposed two-table DynamoDB schema
-(SantaBridgeCore and SantaBridgePrivate), entity keys, access-pattern matrix,
-authorization rules, invitation security, consent lifecycle, draw staging and
-version-pointer commit strategy, audit/outbox approach, and migration sequence.
-Current `InMemoryEventRepository`, `InMemoryParticipantRepository`,
-`InMemoryWishlistRepository`, `InMemorySettingsRepository`, and
-`InMemoryDrawRepository` remain the only adapters. There is no DynamoDB client,
-resource definition, migration, or persistent store.
+**Evidence:** Event and Participant rows use `EVENT#{id}/META`,
+`MEMBER#{participant_id}`, `USER#{user_id}`, and
+`PARTICIPANT#{participant_id}/MEMBERSHIP`. Draw versions use
+`EVENT#{id}/DRAW#{version:010d}`; assignment rows use
+`EVENT#{id}/DRAW#{version:010d}#GIVER#{participant_id}`; recovery retry metadata
+uses `EVENT#{id}/RECOVERY#{participant_id}`. The draw adapter stages rows with
+conditional writes, verifies the complete giver set/count, and publishes via
+conditional transactions. Recovery atomically advances the event pointer and
+count, withdraws the participant, promotes the new version, supersedes the old
+one, and writes safe retry metadata. Moto tests and live AWS verification in
+`ap-south-1` cover draw/recovery, restart reads, and history; the verification
+script removes only its unique temporary rows.
 
-**Remaining:** resolve the open schema/privacy/retention decisions; finalize
-repository protocols and limits; build DynamoDB adapters and integration tests;
-configure IAM/KMS, backups, TTL cleanup, and alarms; verify atomic draw/recovery
-publication and concurrent consent revocation. Keep all service logic independent
-from boto3 and retain in-memory adapters for local tests.
+**Limitations:** the API is not deployed. Wishlists and current preferences /
+restrictions remain in memory, although draw versions snapshot matching inputs
+for recovery. Staging cleanup is explicit, not scheduled; the table has no TTL
+configuration. Snapshots are subject to DynamoDB's 400 KB item limit and are
+not yet split into child records. Recovery idempotency is participant-keyed
+(one record per participant), not a general operation ID. Core-table access is
+not production IAM hardened.
 
-**Dependencies:** Phase 4 service boundaries; agreement on product decisions in
-`DATABASE_DESIGN.md` and `API_DESIGN.md`.
+**Remaining:** verify with DynamoDB Local when Docker is available; add more
+fault-injection and cross-process concurrency tests; define roster/snapshot
+size limits and retention/cleanup policies; persist wishlist and current
+settings in later milestones; configure IAM/KMS, backups, alarms, and deployment
+resources only in later AWS phases.
+
+**Dependencies:** existing Event/Participant/Draw repository contracts and
+matching/recovery services; other domains depend on their own persistence milestones.
 
 ## Phase 6 - Authentication, security, and notifications - Design drafted; implementation not started
 
@@ -139,9 +150,11 @@ assignment update handling after recovery. Confirm UI framework and auth flow.
 **Evidence:** matching and recovery tests plus health, event, participant,
 wishlist, preference/restriction, draw, reveal, assignment, and withdrawal
 recovery API tests exist.
-The repository has no integration/E2E/security suite, deployment
-templates, monitoring, or cloud configuration. Run the complete suite after
-changes and use its current result rather than older recorded counts.
+Moto repository tests cover Event, Participant, Draw, reveal, and recovery
+persistence, and the live AWS verification script covers a temporary repository
+workflow. There is no full HTTP-to-AWS integration/E2E/security suite,
+deployment template, monitoring, or cloud deployment. Use the current test run
+result rather than older recorded counts.
 
 **Remaining:** add service and API integration tests, E2E workflows, security and
 privacy tests, concurrent draw tests, then decide and configure AWS deployment.
@@ -151,30 +164,31 @@ Add operational logging and monitoring with sensitive data redacted.
 
 ## Immediate next priorities
 
-1. Review and resolve the product decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) and [API_DESIGN.md](../backend/API_DESIGN.md), especially consent revocation, retention, invitation use, and event size limits.
-2. Add repository protocols and in-memory implementations for identity, saved addresses, invitations, and event privacy before AWS integration.
-3. Implement DynamoDB persistence with staged version writes and conditional publish; verify transactions and retries with integration tests.
-4. Integrate Cognito identity before enabling any phone or address sharing API.
-5. Preserve privacy in every response model, especially assignment, profile, and address responses.
+1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
+2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
+3. Persist wishlist and current preferences/restrictions while preserving their API contracts.
+4. Resolve the product decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) before adding invitations, profile data, or privacy settings.
+5. Integrate Cognito before enabling any phone or address sharing API.
 
 ## Known technical limitations
 
 - Business APIs use client-supplied `user_id` only as temporary development
   identity. It is forgeable and does not provide production authorization.
-- All API repositories are process-local in-memory stores; state disappears on
-  restart and there are no persistence transactions or multi-worker guarantees.
-- Post-draw withdrawal/recovery is exposed, but persistence is process-local
-  and does not provide a durable cross-repository transaction.
+- Wishlist and current settings repositories are process-local; Events,
+  Participants, and Draws can use DynamoDB. The memory backend remains the default.
+- DynamoDB draw/recovery publication is atomic for the current Core-table rows,
+  but DynamoDB Local and multi-process fault injection have not been exercised.
+  The in-memory backend still has process-local coordination only.
 - The development `user_id` on assignment retrieval is forgeable. The endpoint
   has no arbitrary participant selector, but verified authentication is needed
   to ensure a caller cannot claim another participant's identity.
-- Draw storage uses process-local repositories and in-process locks/rollback.
-  It has no durable transaction or multi-worker atomicity guarantee.
+- Draw-time settings snapshots preserve restrictions/preferences for recovery,
+  but participants cannot retrieve current settings after restart until settings
+  persistence is implemented.
 - Full assignment maps are returned to the trusted caller of the pure matcher
   and recovery functions; API/service boundaries must prevent broad disclosure.
-- Recovery metadata is descriptive. The current in-memory draw service also
-  enforces latest-version retrieval within one process, but this is not durable
-  or safe across multiple workers.
+- Recovery metadata is participant-keyed and supports one idempotent response
+  per withdrawn participant, not a general operation history.
 - Preference weights are equal and binary, and tie shuffling is not uniform
   sampling over optimal draws.
 - User profile, addresses, invitations, phone sharing, delivery-address consent, and private delivery-address retrieval are design-only; no related code exists.

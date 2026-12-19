@@ -2,7 +2,10 @@
 fastapi
 uvicorn
 pydantic
+boto3
+botocore[crt]
 
 # Development and test dependencies
 pytest
 httpx
+moto[dynamodb]

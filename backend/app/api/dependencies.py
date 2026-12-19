@@ -2,14 +2,24 @@
 
 from app.core.config import get_settings
 from fastapi import Depends
-from app.repositories.event_repository import EventRepository, InMemoryEventRepository
+from app.core.dynamodb import create_dynamodb_resource
+from app.repositories.event_repository import (
+    DynamoDBEventRepository,
+    EventRepository,
+    InMemoryEventRepository,
+)
 from app.repositories.participant_repository import (
+    DynamoDBParticipantRepository,
     InMemoryParticipantRepository,
     ParticipantRepository,
 )
 from app.repositories.wishlist_repository import InMemoryWishlistRepository, WishlistRepository
 from app.repositories.settings_repository import InMemorySettingsRepository, SettingsRepository
-from app.repositories.draw_repository import DrawRepository, InMemoryDrawRepository
+from app.repositories.draw_repository import (
+    DrawRepository,
+    DynamoDBDrawRepository,
+    InMemoryDrawRepository,
+)
 from app.services.event_service import EventService
 from app.services.participant_service import ParticipantService
 from app.services.wishlist_service import WishlistService
@@ -17,11 +27,28 @@ from app.services.settings_service import SettingsService
 from app.services.draw_service import DrawService
 from app.services.withdrawal_service import WithdrawalService
 
-_event_repository: EventRepository = InMemoryEventRepository()
-_participant_repository: ParticipantRepository = InMemoryParticipantRepository()
+def _build_event_and_participant_repositories() -> tuple[
+    EventRepository, ParticipantRepository
+]:
+    settings = get_settings()
+    if settings.storage_backend == "memory":
+        return InMemoryEventRepository(), InMemoryParticipantRepository()
+    if settings.storage_backend == "dynamodb":
+        table = create_dynamodb_resource(settings).Table(settings.dynamodb_table_name)
+        return DynamoDBEventRepository(table), DynamoDBParticipantRepository(table)
+    raise ValueError("STORAGE_BACKEND must be either 'memory' or 'dynamodb'.")
+
+
+_event_repository, _participant_repository = _build_event_and_participant_repositories()
 _wishlist_repository: WishlistRepository = InMemoryWishlistRepository()
 _settings_repository: SettingsRepository = InMemorySettingsRepository()
-_draw_repository: DrawRepository = InMemoryDrawRepository()
+if get_settings().storage_backend == "dynamodb":
+    _draw_table = create_dynamodb_resource(get_settings()).Table(
+        get_settings().dynamodb_table_name
+    )
+    _draw_repository: DrawRepository = DynamoDBDrawRepository(_draw_table)
+else:
+    _draw_repository = InMemoryDrawRepository()
 
 
 def get_event_repository() -> EventRepository:

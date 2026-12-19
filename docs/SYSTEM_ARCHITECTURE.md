@@ -1,10 +1,14 @@
 # System Architecture
 
-This document distinguishes the **implemented local backend** from the
-**proposed complete gifting platform**. The service currently uses in-memory
-repositories and temporary client-supplied identities. DynamoDB, Cognito,
-Lambda, API Gateway, EventBridge, Amplify, a frontend, user addresses, and event
-privacy/sharing features are not implemented.
+This document distinguishes the **implemented backend** from the **proposed
+complete gifting platform**. Events, Participants, draws, assignments, reveal
+state, and recovery idempotency records can use DynamoDB repositories, or
+Events/Participants/Draws can use in-memory adapters for tests/local development.
+Wishlists and current preferences/restrictions remain in memory. DynamoDB
+Local setup is documented, and the Core table is provisioned in AWS
+`ap-south-1`; the application itself is not deployed. Cognito, Lambda, API Gateway, EventBridge, Amplify,
+a frontend, user addresses, and event privacy/sharing features are not
+implemented.
 
 See [Database Design](../DATABASE_DESIGN.md) for the proposed DynamoDB schema,
 access patterns, authorization details, transaction plan, and migration path;
@@ -20,11 +24,15 @@ flowchart TB
     FastAPI[FastAPI app]
     Routes[Health, event, participant, wishlist, settings, draw, assignment routes]
     Services[Event, participant, wishlist, settings, draw, withdrawal services]
-    Repos[Process-local in-memory repositories]
+    EventPartRepo[In-memory or DynamoDB Event/Participant repositories]
+    OtherRepo[In-memory Wishlist/Settings repositories]
+    DB[(Configured DynamoDB Core table or DynamoDB Local)]
     Match[Pure Python matching and recovery package]
     Tests[Pytest unit and API tests]
     Client --> FastAPI --> Routes --> Services
-    Services --> Repos
+    Services --> EventPartRepo
+    EventPartRepo --> DB
+    Services --> OtherRepo
     Services --> Match
     Tests --> Services
     Tests --> Match
@@ -58,18 +66,21 @@ and EventBridge do not share an atomic transaction.
 |---|---|---|
 | FastAPI application | Implemented | Registers health plus versioned business routers. Swagger is available at `/docs` locally. |
 | API routes | Implemented | Parse HTTP input, call services, serialize schemas, map errors. They do not generate assignments themselves. |
-| Services | Implemented | Event, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. They coordinate in-memory repositories and validate state/ownership using the temporary identity approach. |
-| In-memory repositories | Implemented temporarily | Event, participant, wishlist, settings/restrictions/preferences, draw history and idempotent withdrawal metadata. Data disappears at process restart; service locks do not coordinate multiple processes. |
+| Services | Implemented | Event, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. They depend on repository protocols; temporary identity remains client supplied. |
+| In-memory repositories | Implemented | Events, participants, wishlists, settings, and draws have memory adapters for tests/local use. |
+| DynamoDB Event/Participant repositories | Implemented; selectable | Persist event and membership records in the configured Core table; conditional transactions protect duplicate joins and participant count/status changes and increment a roster revision used to reject stale draw publication. |
+| DynamoDB Draw repository | Implemented; selectable with `STORAGE_BACKEND=dynamodb` | Persists staged/versioned draws, per-giver assignment rows, reveal/superseded state, and withdrawal recovery metadata in the Core table. Staging and atomic pointer publication prevent partial versions from becoming current. |
+| Other repositories | In-memory only | Wishlists and current preferences/restrictions are process-local. Hard restrictions and soft preferences used by a draw are snapshotted in that immutable draw version for later recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
 | Authentication | Not implemented | Development endpoints accept or resolve forgeable `user_id` values. No Cognito JWT validation exists. |
 | User/contact profile and saved addresses | Not implemented | No user registration, phone verification, email verification, or address repository/API exists. |
 | Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
-| Durable storage / AWS | Not implemented | No DynamoDB, Lambda, API Gateway, EventBridge, or Amplify resources/configuration exist. |
+| AWS deployment | Not implemented | The Core DynamoDB table is provisioned in `ap-south-1`. Live AWS verification passed for event/member writes and draw stage/publish/read/reveal/recovery/history. The API is not deployed; Cognito, Lambda, API Gateway, EventBridge, Amplify, and production IAM hardening remain future work. |
 | Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
 ### Current routes and services
 
-Current API capabilities include event creation/retrieval; participant join,
+Current API capabilities include event creation/retrieval (persistable through the DynamoDB adapter); participant join,
 roster, and withdrawal; self-service wishlist; self-service preferences and
 restrictions; organizer draw generation/reveal; own-assignment retrieval; and
 withdrawal recovery before reveal and after reveal. The exact paths and current
@@ -211,25 +222,30 @@ ordinary assignment routes.
 
 ## 7. Draw/recovery publication and concurrency
 
-The current in-memory service uses process-local locks and rollback. This is
-not a durable transaction and cannot coordinate multiple workers.
-
-The proposed DynamoDB protocol stages immutable assignment rows under a new
-version while the event points to the old version. Matching is independently
-validated before staging. A final conditional transaction atomically switches
-the event's current version/state, changes draw metadata, marks the previous
-version superseded, and records audit/recovery/outbox metadata. Readers first
-resolve the event pointer and query only that committed version. A failed stage
-cannot replace the old pointer; incomplete staging rows are cleaned up. This
-avoids putting an arbitrarily large assignment set into DynamoDB's bounded
-transaction item count. The exact strategy and limits are detailed in
+The in-memory service uses process-local locks and rollback. This cannot
+coordinate multiple workers. In DynamoDB mode, the draw repository stages
+immutable assignment rows under a non-published version and verifies the full
+giver set before publishing. A conditional transaction atomically switches
+`EVENT/META`, marks the draw published, and, during recovery, withdraws the
+participant, updates the active count, supersedes the old version, and writes
+safe recovery metadata. It writes no audit/outbox row yet. Readers use the
+current pointer; own-assignment retrieval reads the caller's one giver row after
+checking current event/draw state and membership. A failed stage cannot replace
+the previous pointer. Assignment rows are written outside a transaction, so the
+approach supports more than 100 participants without violating DynamoDB's
+transaction action cap. The exact strategy and limits are detailed in
 [DATABASE_DESIGN.md](../DATABASE_DESIGN.md).
 
-Expected-version conditions prevent stale draws, duplicate reveals, and
-competing recovery commits. Membership and consent revisions protect concurrent
-updates. Durable idempotency records allow safe retry after a timeout. The
-application should not use a distributed lock when conditional state changes
-are sufficient.
+Expected-version and participant-roster revision conditions prevent stale
+draws, duplicate reveals, and competing recovery commits across processes.
+Caught stage failures get best-effort cleanup; process termination can leave an
+unpublished row for the explicit post-expiry cleanup operation. Repeated recovery uses a durable
+participant-keyed record to replay the safe response. Staging records are marked
+failed on write errors and can be explicitly cleaned after their 24-hour expiry;
+cleanup is not scheduled, and stale rows are harmless because staging is never
+read as published. Consent revisions, general audit history, and notification
+outbox writes are not implemented. The application should not use a distributed
+lock when conditional state changes are sufficient.
 
 ## 8. User-data and gifting flow
 
@@ -272,7 +288,7 @@ records.
 | Amazon Cognito | Signup/sign-in, OTP for mobile, optional email verification, JWT identity | Not integrated |
 | API Gateway | HTTPS routing, throttling, JWT authorizer, request size limits | Not configured |
 | AWS Lambda | Run API/service code and background consumers | Not configured |
-| DynamoDB | Core workflow table and private-data table, conditional writes, Streams | Not configured |
+| DynamoDB | Core workflow table, conditional writes, future Streams | Core table provisioned in `ap-south-1`; Event/Participant/Draw adapters and live verification implemented. Private-data table and Streams not configured |
 | AWS KMS / IAM | Encryption and least-privilege access to PII and invitation HMAC secrets | Not configured |
 | Amazon EventBridge | Route committed notification/outbox events to consumers | Not configured |
 | AWS Amplify | Host a future web client | No frontend exists |

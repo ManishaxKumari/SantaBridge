@@ -10,7 +10,12 @@ from app.matching import (
     validate_assignment,
     withdraw_before_reveal,
 )
-from app.repositories.draw_repository import DrawRepository, StoredDraw, StoredWithdrawal
+from app.repositories.draw_repository import (
+    DrawRepository,
+    DrawVersionConflictError,
+    StoredDraw,
+    StoredWithdrawal,
+)
 from app.repositories.event_repository import EventRepository
 from app.repositories.participant_repository import ParticipantRepository
 from app.repositories.settings_repository import SettingsRepository
@@ -76,11 +81,20 @@ class DrawService:
             if event.draw_version != expected_draw_version:
                 raise DrawConflictError("The expected draw version is stale.")
 
+            participant_revision = None
+            if hasattr(self._events, "get_participant_revision"):
+                participant_revision = self._events.get_participant_revision(event_id)
+            roster = self._participants.list_by_event(event_id)
             active_ids = [
                 participant.participant_id
-                for participant in self._participants.list_by_event(event_id)
+                for participant in roster
                 if participant.status == "active"
             ]
+            if participant_revision is not None:
+                if self._events.get_participant_revision(event_id) != participant_revision:
+                    raise DrawConflictError(
+                        "The participant roster changed while the draw was being prepared."
+                    )
             if len(active_ids) < 2:
                 raise InsufficientParticipantsError(
                     "At least two active participants are required to generate a draw."
@@ -105,16 +119,51 @@ class DrawService:
                 forbidden_pairs=tuple(forbidden_pairs),
                 assignment=dict(assignment),
                 generated_at=generated_at,
+                preferred_givers={
+                    receiver: tuple(givers)
+                    for receiver, givers in preferred_givers.items()
+                },
             )
             try:
                 self._draws.save(stored_draw)
+            except DrawVersionConflictError as exc:
+                raise DrawConflictError(
+                    "A draw version is already being created or was already published."
+                ) from exc
             except Exception as exc:
+                if hasattr(self._draws, "publish_draw"):
+                    try:
+                        self._draws.delete(event_id, new_version)
+                    except Exception:
+                        pass
                 raise DrawPersistenceError("Could not save the generated draw.") from exc
 
-            updated_event = self._events.transition_to_drawn(
-                event_id, expected_draw_version
-            )
-            if updated_event is None:
+            if hasattr(self._draws, "publish_draw"):
+                try:
+                    updated_event = self._draws.publish_draw(
+                        stored_draw,
+                        expected_version=expected_draw_version,
+                        expected_participant_revision=participant_revision,
+                    )
+                except Exception as exc:
+                    # Resolve an ambiguous network timeout after DynamoDB may
+                    # have committed the transaction.
+                    latest = self._event_service.get_event(event_id)
+                    committed = self._draws.get(event_id, new_version)
+                    if latest.draw_version == new_version and committed is not None:
+                        updated_event = latest
+                    else:
+                        raise DrawPersistenceError(
+                            "Could not publish the generated draw."
+                        ) from exc
+                if updated_event:
+                    if updated_event is True:
+                        updated_event = self._event_service.get_event(event_id)
+            else:
+                updated_event = self._events.transition_to_drawn(
+                    event_id, expected_draw_version
+                )
+            if not updated_event:
                 # Avoid leaving an assignment record without its corresponding
                 # current event version/state.
                 self._draws.delete(event_id, new_version)
@@ -166,7 +215,14 @@ class DrawService:
                 event_id, draw_version, True
             ):
                 raise DrawConflictError("The draw is invalid or has been superseded.")
-            updated = self._events.transition_to_revealed(event_id, draw_version)
+            # DynamoDB's adapter changes the event and draw reveal state in one
+            # transaction; the in-memory adapter keeps the existing two-step
+            # implementation for isolated tests.
+            updated = (
+                self._event_service.get_event(event_id)
+                if hasattr(self._draws, "publish_draw")
+                else self._events.transition_to_revealed(event_id, draw_version)
+            )
             if updated is None:
                 # A concurrent identical reveal may have completed between the
                 # read and transition. Return success only for that same version.
@@ -199,10 +255,37 @@ class DrawService:
         if participant is None or participant.status != "active":
             raise AssignmentAccessError("An active participant is required.")
 
-        draw = self._get_valid_draw(
-            event_id, event.draw_version, expected_revealed=True
-        )
-        recipient_id = draw.assignment.get(participant.participant_id)
+        if hasattr(self._draws, "get_assignment_metadata"):
+            draw = self._draws.get_assignment_metadata(event_id, event.draw_version)
+            if (
+                draw is None
+                or not draw.revealed
+                or draw.superseded_by_version is not None
+                or len(draw.participant_ids) < 2
+            ):
+                raise DrawConflictError("The current revealed draw is missing or invalid.")
+            active_ids = {
+                item.participant_id
+                for item in self._participants.list_by_event(event_id)
+                if item.status == "active"
+            }
+            if active_ids != set(draw.participant_ids):
+                raise DrawConflictError("The current draw no longer matches the active roster.")
+            recipient_id = self._draws.get_assignment(
+                event_id, event.draw_version, participant.participant_id
+            )
+            if (
+                recipient_id is None
+                or recipient_id not in active_ids
+                or recipient_id == participant.participant_id
+                or (participant.participant_id, recipient_id) in draw.forbidden_pairs
+            ):
+                raise DrawConflictError("The current draw has no valid assignment for this participant.")
+        else:
+            draw = self._get_valid_draw(
+                event_id, event.draw_version, expected_revealed=True
+            )
+            recipient_id = draw.assignment.get(participant.participant_id)
         if recipient_id is None:
             raise DrawConflictError("The latest draw has no assignment for this participant.")
         recipient = next(
@@ -306,9 +389,20 @@ class DrawService:
                     "At least two active participants must remain after withdrawal."
                 )
 
-            forbidden_pairs, preferred_givers = self._settings.matching_inputs(
-                event_id, allow_non_open_event=True
+            # Preferences/restrictions are locked once drawing starts. Use the
+            # snapshot stored with this draw so a process restart cannot turn
+            # lost in-memory settings into weaker recovery constraints.
+            active_after_set = set(active_after)
+            forbidden_pairs = tuple(
+                (giver, recipient)
+                for giver, recipient in previous_draw.forbidden_pairs
+                if giver in active_after_set and recipient in active_after_set
             )
+            preferred_givers = {
+                receiver: tuple(giver for giver in givers if giver in active_after_set)
+                for receiver, givers in (previous_draw.preferred_givers or {}).items()
+                if receiver in active_after_set
+            }
             if event.status == "drawn":
                 recovery = withdraw_before_reveal(
                     [item.participant_id for item in current_participants],
@@ -346,6 +440,7 @@ class DrawService:
                 assignment=dict(recovery.assignment),
                 generated_at=generated_at,
                 revealed=(event.status == "revealed"),
+                preferred_givers=preferred_givers,
             )
             metadata = recovery.metadata
             response = RecoveryResponse(
@@ -375,37 +470,72 @@ class DrawService:
             try:
                 self._draws.save(replacement)
                 new_draw_saved = True
-                previous_marked_superseded = self._draws.mark_superseded(
-                    event_id, event.draw_version, next_version
+                withdrawal = StoredWithdrawal(
+                    event_id=event_id,
+                    participant_id=participant.participant_id,
+                    user_id=user_id,
+                    expected_draw_version=expected_draw_version,
+                    response=response,
                 )
-                if not previous_marked_superseded:
-                    raise DrawPersistenceError("Could not mark the previous draw superseded.")
-                if self._participants.set_status(participant.participant_id, "withdrawn") is None:
-                    raise DrawPersistenceError("Could not mark the participant withdrawn.")
-                new_count = len(active_ids)
-                self._events.set_active_participant_count(event_id, new_count)
-                updated_event = self._events.advance_after_recovery(
-                    event_id, event.draw_version, event.status
-                )
-                if updated_event is None:
-                    raise DrawConflictError("Event state changed while recovery was running.")
-                self._draws.save_withdrawal(
-                    StoredWithdrawal(
-                        event_id=event_id,
-                        participant_id=participant.participant_id,
-                        user_id=user_id,
-                        expected_draw_version=expected_draw_version,
-                        response=response,
+                if hasattr(self._draws, "publish_recovery"):
+                    try:
+                        committed = self._draws.publish_recovery(
+                            replacement,
+                            expected_version=event.draw_version,
+                            expected_status=event.status,
+                            participant_id=participant.participant_id,
+                            withdrawal=withdrawal,
+                        )
+                    except Exception as exc:
+                        saved = self._draws.get_withdrawal(
+                            event_id, participant.participant_id
+                        )
+                        committed = bool(
+                            saved is not None
+                            and saved.expected_draw_version == expected_draw_version
+                        )
+                        if not committed:
+                            raise DrawPersistenceError(
+                                "Could not publish withdrawal recovery."
+                            ) from exc
+                    if not committed:
+                        raise DrawConflictError(
+                            "Event, participant, or draw state changed while recovery was running."
+                        )
+                else:
+                    previous_marked_superseded = self._draws.mark_superseded(
+                        event_id, event.draw_version, next_version
                     )
-                )
+                    if not previous_marked_superseded:
+                        raise DrawPersistenceError("Could not mark the previous draw superseded.")
+                    if self._participants.set_status(participant.participant_id, "withdrawn") is None:
+                        raise DrawPersistenceError("Could not mark the participant withdrawn.")
+                    self._events.set_active_participant_count(event_id, len(active_ids))
+                    updated_event = self._events.advance_after_recovery(
+                        event_id, event.draw_version, event.status
+                    )
+                    if updated_event is None:
+                        raise DrawConflictError("Event state changed while recovery was running.")
+                    self._draws.save_withdrawal(withdrawal)
+            except DrawVersionConflictError as exc:
+                raise DrawConflictError(
+                    "A recovery version is already being created or was already published."
+                ) from exc
             except Exception as exc:
                 if previous_marked_superseded:
                     self._draws.clear_superseded(event_id, event.draw_version)
-                if new_draw_saved:
-                    self._draws.delete(event_id, next_version)
-                self._draws.delete_withdrawal(event_id, participant.participant_id)
-                self._participants.set_status(participant.participant_id, "active")
-                self._events.add(event)
+                if new_draw_saved or hasattr(self._draws, "publish_recovery"):
+                    # The persistent adapter deletes only an unpublished row
+                    # while the event pointer remains behind this version.
+                    try:
+                        self._draws.delete(event_id, next_version)
+                    except Exception:
+                        pass
+                if not hasattr(self._draws, "publish_recovery"):
+                    self._draws.delete_withdrawal(event_id, participant.participant_id)
+                if not hasattr(self._draws, "publish_recovery"):
+                    self._participants.set_status(participant.participant_id, "active")
+                    self._events.add(event)
                 if isinstance(exc, (DrawConflictError, DrawPersistenceError)):
                     raise
                 raise DrawPersistenceError("Could not commit withdrawal recovery.") from exc
