@@ -28,7 +28,7 @@ function Reveal({ text, active, className, as: Tag = 'h2', delay = 0 }) {
           <motion.span
             className="word"
             initial={false}
-            animate={active ? { y: '0%', opacity: 1, rotate: 0 } : { y: '115%', opacity: 0, rotate: 4 }}
+            animate={active ? { y: '0%', opacity: 1, rotate: 0 } : { y: '140%', opacity: 0, rotate: 4 }}
             transition={{ duration: 1.1, ease: [0.19, 1, 0.22, 1], delay: active ? delay + i * 0.07 : 0 }}
           >
             {w}
@@ -265,7 +265,7 @@ export default function Overlay({ ready }) {
       {/* III — The art of giving */}
       <section className="chapter ch-right ch-3" ref={set(3)}>
         <Eyebrow i={3} />
-        <Reveal className="display" text="The art of giving" active={on(3)} />
+        <Reveal className="display display-line" text="The art of giving" active={on(3)} />
         <ol className="steps">
           <li>
             <span className="step-n">01</span>
@@ -294,7 +294,7 @@ export default function Overlay({ ready }) {
       {/* IV — The perfect match */}
       <section className="chapter ch-left ch-4" ref={set(4)}>
         <Eyebrow i={4} />
-        <Reveal className="display" text="The perfect match" active={on(4)} />
+        <Reveal className="display display-line" text="The perfect match" active={on(4)} />
         <p className="body">
           Everyone gives once and receives once. Off-limits pairs are never drawn. A weighted bipartite matching
           honours as many preferences as the rules allow, and says so plainly when a draw is impossible.
@@ -304,7 +304,7 @@ export default function Overlay({ ready }) {
             <i className="lg-gold" /> Secret assignment
           </li>
           <li>
-            <i className="lg-red" /> Off-limits: Rahul ↛ Priya
+            <i className="lg-red" /> Off-limits: Rahul cannot gift priya
           </li>
         </ul>
       </section>
@@ -312,7 +312,7 @@ export default function Overlay({ ready }) {
       {/* V — When plans change */}
       <section className="chapter ch-right ch-5" ref={set(5)}>
         <Eyebrow i={5} />
-        <Reveal className="display" text="When plans change" active={on(5)} />
+        <Reveal className="display display-line" text="When plans change" active={on(5)} />
         <p className="body">
           Kabir can’t make it. Instead of redrawing everyone, only the links that must move are re-routed. Rahul now
           gifts Dev, and nobody else’s secret changes.
