@@ -133,6 +133,12 @@ export function relative(iso) {
   return rtf.format(Math.round(diff / 86400e3), 'day')
 }
 
+export const ROLE_LABEL = {
+  organizer: 'Organizer',
+  member: 'Participant',
+  organizer_and_member: 'Organizer & participant',
+}
+
 export const STATUS_LABEL = {
   open: 'Open for joining',
   drawn: 'Names drawn',

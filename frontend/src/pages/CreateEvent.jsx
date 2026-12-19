@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../app/api.js'
-import { activeProfile, rememberMembership, rememberOrganized, useIdentity } from '../app/identity.js'
+import { activeProfile, rememberInvitation, useIdentity } from '../app/identity.js'
 import { ErrorNote, Field, PageHead, Panel } from '../app/ui.jsx'
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'AED', 'JPY']
@@ -56,28 +56,32 @@ export default function CreateEvent() {
     setApiError(null)
     if (!validate()) return
     setBusy(true)
+    let event
     try {
-      const event = await api.createEvent({
+      event = await api.createEvent({
         name: form.name.trim(),
         budget: { amount: form.amount.trim(), currency: form.currency },
         join_deadline: new Date(form.joinDeadline).toISOString(),
         wishlist_deadline: new Date(form.wishlistDeadline).toISOString(),
       })
-      rememberOrganized(event.event_id, me.userId)
-      // The organizer takes part in their own exchange.
-      const participant = await api.join(event.event_id, me.userId, form.displayName.trim())
-      rememberMembership(me.userId, {
-        eventId: event.event_id,
-        name: event.name,
-        participantId: participant.participant_id,
-        role: 'organizer',
-      })
-      navigate(`/events/${event.event_id}?welcome=1`)
     } catch (err) {
       setApiError(err)
-    } finally {
       setBusy(false)
+      return
     }
+    // The organizer takes part in their own exchange. Joining needs an invitation
+    // like anyone else's, and the same link is then ready to share. The event
+    // exists by now, so a failure here continues on the dashboard: submitting
+    // this form again would create a second event.
+    let joinError = null
+    try {
+      const invitation = await api.createInvitation(event.event_id)
+      rememberInvitation(event.event_id, me.userId, invitation)
+      await api.join(event.event_id, invitation.code, form.displayName.trim())
+    } catch (err) {
+      joinError = err.message
+    }
+    navigate(`/events/${event.event_id}?welcome=1`, { state: { joinError } })
   }
 
   if (!me) return <div className="narrow"><PageHead eyebrow="New exchange" title="Sign in first" /><Panel><p>Sign in with your email before creating an event.</p><Link className="btn btn-primary" to={`/login?next=${encodeURIComponent('/create')}`}>Continue to sign in</Link></Panel></div>

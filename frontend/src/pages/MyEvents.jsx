@@ -1,36 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
-import { PageHead, Panel, STATUS_LABEL, money, relative } from '../app/ui.jsx'
+import { ErrorNote, PageHead, Panel, ROLE_LABEL, STATUS_LABEL, Spinner, money, relative } from '../app/ui.jsx'
 
 function EventRow({ m }) {
-  const [event, setEvent] = useState(null)
-  const [missing, setMissing] = useState(false)
-  useEffect(() => {
-    let live = true
-    api
-      .getEvent(m.eventId)
-      .then((e) => live && setEvent(e))
-      .catch((e) => live && e.status === 404 && setMissing(true))
-    return () => {
-      live = false
-    }
-  }, [m.eventId])
-
+  const people = m.active_participant_count
+  const closes = new Date(m.join_deadline) > new Date() ? 'closes' : 'closed'
   return (
     <li>
-      <Link to={`/events/${m.eventId}`} className="event-row">
+      <Link to={`/events/${m.event_id}`} className="event-row">
         <span className="event-row-main">
           <span className="event-row-name">{m.name}</span>
           <span className="event-row-meta">
-            {m.role === 'organizer' ? 'Organizer' : 'Participant'}
-            {event && ` · ${money(event.budget.amount, event.budget.currency)} · ${event.active_participant_count ?? 0} people`}
-            {event?.status === 'open' && ` · joining closes ${relative(event.join_deadline)}`}
-            {missing && ' · no longer on the server'}
+            {ROLE_LABEL[m.role]}
+            {m.participant_status === 'withdrawn' && ' · you dropped out'}
+            {` · ${money(m.budget.amount, m.budget.currency)} · ${people} ${people === 1 ? 'person' : 'people'}`}
+            {m.status === 'open' && ` · joining ${closes} ${relative(m.join_deadline)}`}
           </span>
         </span>
-        {event && <span className={`status status-${event.status}`}>{STATUS_LABEL[event.status]}</span>}
+        <span className={`status status-${m.status}`}>{STATUS_LABEL[m.status]}</span>
         <span aria-hidden="true" className="arrow">
           →
         </span>
@@ -42,7 +31,23 @@ function EventRow({ m }) {
 export default function MyEvents() {
   const s = useIdentity()
   const me = activeProfile(s)
-  const list = me ? (s.memberships[me.userId] ?? []) : []
+  const userId = me?.userId
+  const [list, setList] = useState(null)
+  const [error, setError] = useState(null)
+
+  const load = useCallback(() => {
+    if (!userId) return undefined
+    let live = true
+    api.myEvents().then(
+      (items) => live && (setList(items), setError(null)),
+      (err) => live && setError(err),
+    )
+    return () => {
+      live = false
+    }
+  }, [userId])
+
+  useEffect(() => load(), [load])
 
   return (
     <div className="narrow">
@@ -54,6 +59,12 @@ export default function MyEvents() {
             Sign in
           </Link>
         </Panel>
+      ) : error ? (
+        <ErrorNote error={error} onRetry={load} />
+      ) : !list ? (
+        <div className="center-pad">
+          <Spinner label="Loading your exchanges" />
+        </div>
       ) : list.length === 0 ? (
         <Panel className="empty">
           <p className="empty-title">No exchanges yet</p>
@@ -71,7 +82,7 @@ export default function MyEvents() {
         <>
           <ul className="event-list">
             {list.map((m) => (
-              <EventRow key={m.eventId} m={m} />
+              <EventRow key={m.event_id} m={m} />
             ))}
           </ul>
           <div className="btn-row">
