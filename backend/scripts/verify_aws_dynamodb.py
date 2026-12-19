@@ -37,7 +37,11 @@ from app.schemas.events import EventResponse
 from app.schemas.participants import ParticipantResponse
 from app.schemas.settings import PreferencesResponse, RestrictionsResponse
 from app.schemas.wishlists import GiftDiscoveryResponse, WishlistItemResponse, WishlistResponse
-from app.services.membership_service import InvitationService
+from app.services.membership_service import (
+    InvitationNotFoundError,
+    InvitationService,
+    MembershipService,
+)
 
 
 def main() -> None:
@@ -52,8 +56,8 @@ def main() -> None:
     event_id = f"evt_verify_{suffix}"
     draw_event_id = f"evt_draw_verify_{suffix}"
     participant_id = f"par_verify_{suffix}"
-    user_id = f"verify-user-{suffix}"
     organizer_id = f"verify-organizer-{suffix}"
+    user_id = organizer_id
     invite_code = f"temporary-{uuid4().hex}-{uuid4().hex}"
     invite_digest = InvitationService.digest(invite_code)
     invitation_id = f"inv_verify_{suffix}"
@@ -87,6 +91,11 @@ def main() -> None:
             raise RuntimeError("Event was not readable after writing it.")
         if len(DynamoDBEventRepository(table).list_by_organizer(organizer_id)) != 1:
             raise RuntimeError("Organizer event index was not readable.")
+        membership_service = MembershipService(
+            DynamoDBEventRepository(table), DynamoDBParticipantRepository(table)
+        )
+        if membership_service.list_my_events(organizer_id)[0].role != "organizer":
+            raise RuntimeError("My Events did not return an organizer-only event.")
 
         participants.add(participant, user_id)
         if DynamoDBParticipantRepository(table).get_by_user(event_id, user_id) != participant:
@@ -97,6 +106,11 @@ def main() -> None:
             raise RuntimeError("Active participant count was not incremented.")
         if len(DynamoDBParticipantRepository(table).list_by_user(user_id)) != 1:
             raise RuntimeError("User membership index was not readable.")
+        my_event = MembershipService(
+            DynamoDBEventRepository(table), DynamoDBParticipantRepository(table)
+        ).list_my_events(organizer_id)
+        if len(my_event) != 1 or my_event[0].role != "organizer_and_member":
+            raise RuntimeError("My Events did not merge organizer and member roles.")
 
         invitations = DynamoDBInvitationRepository(table)
         invitation = {
@@ -112,12 +126,26 @@ def main() -> None:
         invitations.create(invitation)
         if DynamoDBInvitationRepository(table).get_by_digest(invite_digest) is None:
             raise RuntimeError("Invitation did not survive repository reinitialization.")
-        if not DynamoDBInvitationRepository(table).revoke(event_id, invitation_id):
+        rate_limits = DynamoDBRateLimitRepository(table)
+        invitation_service = InvitationService(
+            DynamoDBEventRepository(table),
+            DynamoDBParticipantRepository(table),
+            DynamoDBInvitationRepository(table),
+            rate_limits,
+        )
+        if invitation_service.resolve(invite_code, organizer_id).event_id != event_id:
+            raise RuntimeError("Invitation resolution did not return its event.")
+        if not invitation_service.revoke(event_id, invitation_id, organizer_id):
             raise RuntimeError("Invitation revocation was not persisted.")
         if not DynamoDBInvitationRepository(table).get_by_digest(invite_digest).get("revoked"):
             raise RuntimeError("Revoked invitation remained usable in storage.")
+        try:
+            invitation_service.resolve(invite_code, organizer_id)
+        except InvitationNotFoundError:
+            pass
+        else:
+            raise RuntimeError("Revoked invitation was still resolvable.")
 
-        rate_limits = DynamoDBRateLimitRepository(table)
         rate_limits.consume(rate_scope, limit=1, window_seconds=3600)
         try:
             DynamoDBRateLimitRepository(table).consume(
@@ -292,8 +320,8 @@ def main() -> None:
             raise RuntimeError("Recovery did not persist the active participant count.")
 
         print(
-            "AWS DynamoDB adapter verification passed: event, organizer/member indexes, "
-            "invitation create/revoke, persistent rate limit, participant, "
+            "AWS DynamoDB adapter verification passed: event, My Events organizer/member merge, "
+            "invitation resolve/revoke persistence, persistent rate limit, participant, "
             "wishlist, preference/restriction persistence, staged draw publication, restart retrieval, reveal, "
             "version history, competing recovery publication, and active counts."
         )

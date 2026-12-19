@@ -338,7 +338,8 @@ conflicts, and failed outbox delivery without logging sensitive values.
    run privacy, concurrency, and end-to-end tests before user data is onboarded.
 
 The Core table is durable, so legacy event and participant records may need
-index backfill. The idempotent maintenance script is available, but this
-milestone's live preview/apply could not be run because no AWS CLI profile or
-credentials were available in the execution shell. Keep in-memory adapters for
-fast unit tests and local development alongside cloud persistence.
+index backfill. The live smoke test passed in `ap-south-1` on 2026-12-20. Its
+read-only backfill preview found no event or participant rows and no missing
+indexes, so no write-mode migration was needed. Re-run the preview before
+applying if legacy records are introduced. Keep in-memory adapters for fast
+unit tests and local development alongside cloud persistence.

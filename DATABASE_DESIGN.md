@@ -335,7 +335,7 @@ membership and audit references where legally allowed.
 
 ## 9. Migration from current in-memory repositories
 
-Events, Participants, Invitations, Draws, Wishlists, Preferences, and Restrictions have DynamoDB adapters; later steps migrate identity/privacy data and implement the remaining user/address entities. New membership writes include a `USER#{sub}` event index for My Events, and event creation writes an organizer-owned index. `backend/scripts/backfill_user_event_indexes.py` supports a read-only preview by default and conditional, idempotent index creation with `--apply`. The backfill has not been run against AWS in this milestone because AWS credentials were unavailable in the execution environment; existing legacy records may therefore still be missing these indexes.
+Events, Participants, Invitations, Draws, Wishlists, Preferences, and Restrictions have DynamoDB adapters; later steps migrate identity/privacy data and implement the remaining user/address entities. New membership writes include a `USER#{sub}` event index for My Events, and event creation writes an organizer-owned index. `backend/scripts/backfill_user_event_indexes.py` supports a read-only preview by default and conditional, idempotent index creation with `--apply`. On 2026-12-20, live verification in `ap-south-1` passed and the backfill preview found zero event rows, zero participant rows, and zero missing indexes. No backfill writes were needed or made. Re-run the preview before applying if legacy data is added later.
 
 Run the migration from `backend/` after authenticating with the AWS CLI and
 confirming the intended account and `ap-south-1` region:
@@ -351,10 +351,10 @@ python scripts/backfill_user_event_indexes.py       # confirm missing=0
 
 The AWS smoke script `scripts/verify_aws_dynamodb.py` creates uniquely named
 temporary event, membership, invitation, and rate-limit rows, verifies
-repository reinitialization and revocation/limit behavior, then deletes only
-the keys it created. It was extended for this milestone, but could not be run
-in the current execution environment because no AWS CLI profile or credentials
-were available there.
+repository reinitialization, My Events role merging, and invitation
+resolve/revocation/limit behavior, then deletes only the keys it created. It
+passed against the existing table in `ap-south-1` on 2026-12-20. It also runs
+the existing draw, recovery, wishlist, and settings persistence checks.
 
 1. **Freeze repository interfaces:** keep service operations expressed through
    repository protocols, not boto3 calls. Add contracts for user identity,

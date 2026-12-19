@@ -9,7 +9,7 @@ refer to code currently present, not the original project vision.
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, My Events, invitation management/join, wishlist, preference/restriction, draw, reveal, own-assignment, and recovery APIs are implemented; address/privacy APIs remain | Phases 1-3 |
-| 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | Organizer and member indexes, safe idempotent backfill script, and DynamoDB invitation counters implemented; Moto tests cover these. This milestone's AWS backfill and live invitation/index smoke verification remain blocked until the AWS CLI profile/credentials are available in the development shell | Phase 4 contracts; AWS credentials and live smoke verification |
+| 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | Organizer/member indexes, conditional backfill, and DynamoDB invitation counters implemented. Live smoke verification passed in `ap-south-1` on 2026-12-20, including My Events role merging and invitation resolve/revocation/rate limits. Read-only backfill preview found zero event rows, zero participant rows, and zero missing indexes, so no writes were applied | Phase 4 contracts; remaining privacy/address persistence and production hardening |
 | 6. Authentication, security, notifications | **In Progress** | Cognito verified `sub` scopes My Events and invitation ownership. Existing pool/client supports managed email OTP. React OIDC code + PKCE and FastAPI access-token verification are integrated; backend SMS OTP endpoints remain. Full live browser E2E is pending. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
 | 7. Frontend integration | **In Progress** | React/Vite event screens now use Cognito identity and authenticated API requests. Remaining: membership recovery after browser storage loss, polished auth states, and integration flow checks | Phase 4 contract; Phase 6 identity |
 | 8. Testing and deployment | **In Progress** for unit/API tests and frontend build; **Not Started** for full live E2E, security review, and deployment | Backend tests and frontend build cover local integration; no cloud deployment, monitoring, or production hardening | Phases 4-7 |
@@ -191,7 +191,7 @@ out of logs and screenshots.
 1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, wishlist, settings, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
 2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
 3. Complete the live SPA sign-in and `/api/v1/auth/me` verification, then validate the preserved phone OTP path separately.
-4. Review invitation reuse, expiry, rate limiting, and the user-membership backfill in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md); resolve the remaining profile and privacy decisions before adding those features.
+4. Resolve the remaining profile and privacy decisions before adding those features; rerun the membership backfill preview if legacy event or participant records are imported.
 5. Implement private profile/address storage and consent-aware retrieval in a separate milestone.
 
 ## Known technical limitations
