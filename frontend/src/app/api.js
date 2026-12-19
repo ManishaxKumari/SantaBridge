@@ -79,6 +79,9 @@ export const api = {
   /** Organizer only. This response is the only time the server returns the code. */
   createInvitation: (eventId, expiresInHours = 168) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/invitations`, { body: { expires_in_hours: expiresInHours } }),
+  /** Organizer-only, metadata only; never contains the invitation code or digest. */
+  listInvitations: (eventId) =>
+    request('GET', `/events/${encodeURIComponent(eventId)}/invitations`).then((r) => r.items),
   revokeInvitation: (eventId, invitationId) =>
     request('DELETE', `/events/${encodeURIComponent(eventId)}/invitations/${encodeURIComponent(invitationId)}`),
   resolveInvitation: (code) => request('POST', '/invitations/resolve', { body: { code } }),

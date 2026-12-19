@@ -7,6 +7,7 @@ from app.repositories.rate_limit_repository import RateLimitExceededError
 from app.schemas.invitations import (
     InvitationCodeRequest,
     InvitationCreateRequest,
+    InvitationListResponse,
     InvitationPreviewResponse,
     InvitationResponse,
     InvitationRevokedResponse,
@@ -20,6 +21,20 @@ from app.services.membership_service import (
 from app.services.participant_service import ParticipantConflictError
 
 router = APIRouter(tags=["invitations"])
+
+
+@router.get("/events/{event_id}/invitations", response_model=InvitationListResponse)
+def list_invitations(
+    event_id: str,
+    service: InvitationService = Depends(get_invitation_service),
+    user_id: str = Depends(get_current_user_id),
+) -> InvitationListResponse:
+    try:
+        return InvitationListResponse(items=service.list_for_event(event_id, user_id))
+    except EventNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Event not found.") from exc
+    except InvitationAuthorizationError as exc:
+        raise HTTPException(status_code=403, detail="Only the event organizer can manage invitations.") from exc
 
 
 @router.post(

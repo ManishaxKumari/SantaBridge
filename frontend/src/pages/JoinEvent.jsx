@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
-import { holdPendingInvite, invitePath, isLegacyInvite, parseInvite, takePendingInvite } from '../app/invite.js'
+import { invitePath, isLegacyInvite, parseInvite } from '../app/invite.js'
 import { ErrorNote, Field, Notice, PageHead, Panel, Spinner, money, relative, when } from '../app/ui.jsx'
 
 const LEGACY_MESSAGE = 'That’s an older event link, which no longer lets people join. Ask the organizer for a new invite link.'
@@ -200,20 +200,8 @@ function InvitePreview({ code, me }) {
 export default function JoinEvent() {
   const { eventId: legacyEventId } = useParams()
   const { hash } = useLocation()
-  const navigate = useNavigate()
   const me = activeProfile(useIdentity())
-  const userId = me?.userId
   const code = hash ? parseInvite(hash) : null
-
-  // Cognito sign-in leaves the site and returns to /join, so carry the code across.
-  useEffect(() => {
-    if (!userId) {
-      if (code) holdPendingInvite(code)
-      return
-    }
-    const pending = takePendingInvite()
-    if (!hash && !legacyEventId && pending) navigate(invitePath(pending), { replace: true })
-  }, [userId, code, hash, legacyEventId, navigate])
 
   if (legacyEventId) return <InviteProblem title="This link is out of date">{LEGACY_MESSAGE}</InviteProblem>
   if (!hash) return <EnterCode />
@@ -228,8 +216,8 @@ export default function JoinEvent() {
       <div className="narrow">
         <PageHead eyebrow="Join an exchange" title="Sign in to continue" />
         <Panel>
-          <p>Sign in before opening an event invitation.</p>
-          <Link className="btn btn-primary" to="/login?next=/join">
+          <p>Sign in, then reopen the invitation link. For your security, this app does not save the invite code while you sign in.</p>
+          <Link className="btn btn-primary" to="/login?next=/events">
             Continue to sign in
           </Link>
         </Panel>

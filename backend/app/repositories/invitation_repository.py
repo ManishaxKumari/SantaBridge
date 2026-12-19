@@ -14,6 +14,7 @@ class InvitationRecord(dict):
 class InvitationRepository(Protocol):
     def create(self, invitation: dict[str, object]) -> None: ...
     def get_by_digest(self, digest: str) -> dict[str, object] | None: ...
+    def list_for_event(self, event_id: str) -> list[dict[str, object]]: ...
     def revoke(self, event_id: str, invitation_id: str) -> bool: ...
 
 
@@ -30,6 +31,23 @@ class InMemoryInvitationRepository:
     def get_by_digest(self, digest: str) -> dict[str, object] | None:
         item = self._items.get(digest)
         return dict(item) if item else None
+
+    def list_for_event(self, event_id: str) -> list[dict[str, object]]:
+        records: list[dict[str, object]] = []
+        for (record_event_id, _), digest in self._event_index.items():
+            if record_event_id != event_id:
+                continue
+            item = self._items.get(digest)
+            if item is None:
+                continue
+            records.append({
+                "invitation_id": item["invitation_id"],
+                "event_id": item["event_id"],
+                "created_at": item["created_at"],
+                "expires_at": item["expires_at"],
+                "revoked": bool(item.get("revoked", False)),
+            })
+        return sorted(records, key=lambda item: str(item["created_at"]), reverse=True)
 
     def revoke(self, event_id: str, invitation_id: str) -> bool:
         digest = self._event_index.get((event_id, invitation_id))
@@ -71,6 +89,37 @@ class DynamoDBInvitationRepository:
         result = self._table.get_item(Key={"PK": f"INVITE#{digest}", "SK": "META"}, ConsistentRead=True)
         item = result.get("Item")
         return dict(item) if item else None
+
+    def list_for_event(self, event_id: str) -> list[dict[str, object]]:
+        records: list[dict[str, object]] = []
+        request = {
+            "KeyConditionExpression": "PK = :pk AND begins_with(SK, :prefix)",
+            "ExpressionAttributeValues": {
+                ":pk": f"EVENT#{event_id}",
+                ":prefix": "INVITATION#",
+            },
+            # Deliberately exclude code_digest; this is a metadata-only query.
+            "ProjectionExpression": "invitation_id, event_id, created_at, expires_at_epoch, revoked",
+            "ConsistentRead": True,
+        }
+        while True:
+            page = self._table.query(**request)
+            for item in page.get("Items", []):
+                expires_at = datetime.fromtimestamp(
+                    float(item["expires_at_epoch"]), tz=timezone.utc
+                )
+                records.append({
+                    "invitation_id": item["invitation_id"],
+                    "event_id": item["event_id"],
+                    "created_at": item["created_at"],
+                    "expires_at": expires_at.isoformat(),
+                    "revoked": bool(item.get("revoked", False)),
+                })
+            last_key = page.get("LastEvaluatedKey")
+            if last_key is None:
+                break
+            request["ExclusiveStartKey"] = last_key
+        return sorted(records, key=lambda item: str(item["created_at"]), reverse=True)
 
     def revoke(self, event_id: str, invitation_id: str) -> bool:
         index_key = {"PK": f"EVENT#{event_id}", "SK": f"INVITATION#{invitation_id}"}

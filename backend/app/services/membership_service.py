@@ -15,7 +15,7 @@ from app.repositories.rate_limit_repository import (
     RateLimitRepository,
 )
 from app.schemas.events import EventInvitePreview
-from app.schemas.invitations import MyEventMembership
+from app.schemas.invitations import InvitationSummary, MyEventMembership
 from app.schemas.participants import ParticipantJoinRequest, ParticipantResponse
 from app.services.event_service import EventNotFoundError
 from app.services.participant_service import (
@@ -140,6 +140,38 @@ class InvitationService:
             "code": code,
             "expires_at": expires_at,
         }
+
+    def list_for_event(self, event_id: str, user_id: str) -> list[InvitationSummary]:
+        event = self._events.get(event_id)
+        if event is None:
+            raise EventNotFoundError(event_id)
+        if event.organizer_id != user_id:
+            raise InvitationAuthorizationError
+
+        now = datetime.now(timezone.utc)
+        summaries: list[InvitationSummary] = []
+        for record in self._invitations.list_for_event(event_id):
+            expires_at = record["expires_at"]
+            if isinstance(expires_at, str):
+                expires_at = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if record.get("revoked"):
+                state = "revoked"
+            elif expires_at <= now:
+                state = "expired"
+            elif event.status != "open":
+                state = "unavailable"
+            else:
+                state = "active"
+            summaries.append(InvitationSummary(
+                invitation_id=str(record["invitation_id"]),
+                event_id=event_id,
+                created_at=record["created_at"],
+                expires_at=expires_at,
+                status=state,
+            ))
+        return summaries
 
     def resolve(self, code: str, user_id: str = "local-service") -> EventInvitePreview:
         self._rate_limit("resolve", user_id, limit=30, window_seconds=60)

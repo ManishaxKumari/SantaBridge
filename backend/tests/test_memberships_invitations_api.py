@@ -75,6 +75,38 @@ def test_membership_invitation_api_flow_and_organizer_authorization():
             assert stored is not None
             assert invite["code"] not in repr(stored)
 
+            listed = client.get(f"/api/v1/events/{event['event_id']}/invitations")
+            assert listed.status_code == 200
+            invitation_summary = listed.json()["items"][0]
+            assert invitation_summary["invitation_id"] == invite["invitation_id"]
+            assert invitation_summary["status"] == "active"
+            assert "created_at" in invitation_summary and "expires_at" in invitation_summary
+            assert "code" not in invitation_summary
+            assert "code_digest" not in invitation_summary
+            assert hashlib.sha256(invite["code"].encode()).hexdigest() not in repr(listed.json())
+            assert client.get("/api/v1/events/evt_missing/invitations").status_code == 404
+
+            expired_at = datetime.now(timezone.utc) - timedelta(hours=1)
+            expired_code = "expired-invitation-test-code-with-enough-length-123"
+            invitations.create({
+                "invitation_id": "inv_expired_list_test",
+                "event_id": event["event_id"],
+                "code_digest": hashlib.sha256(expired_code.encode()).hexdigest(),
+                "created_by": "organizer-sub",
+                "created_at": (expired_at - timedelta(hours=2)).isoformat(),
+                "expires_at": expired_at.isoformat(),
+                "expires_at_epoch": expired_at.timestamp(),
+                "revoked": False,
+            })
+            summaries = client.get(
+                f"/api/v1/events/{event['event_id']}/invitations"
+            ).json()["items"]
+            assert next(item for item in summaries if item["invitation_id"] == "inv_expired_list_test")["status"] == "expired"
+
+            current["sub"] = "other-sub"
+            assert client.get(f"/api/v1/events/{event['event_id']}/invitations").status_code == 403
+            current["sub"] = "organizer-sub"
+
             current["sub"] = "member-sub"
             preview = client.post("/api/v1/invitations/resolve", json={"code": invite["code"]})
             assert preview.status_code == 200
@@ -115,6 +147,10 @@ def test_membership_invitation_api_flow_and_organizer_authorization():
                 f"/api/v1/events/{event['event_id']}/invitations/{invite['invitation_id']}"
             )
             assert revoked.status_code == 200
+            listed_after_revoke = client.get(
+                f"/api/v1/events/{event['event_id']}/invitations"
+            ).json()["items"]
+            assert next(item for item in listed_after_revoke if item["invitation_id"] == invite["invitation_id"])["status"] == "revoked"
             current["sub"] = "new-user"
             assert client.post("/api/v1/invitations/resolve", json={"code": invite["code"]}).status_code == 404
             assert client.post(

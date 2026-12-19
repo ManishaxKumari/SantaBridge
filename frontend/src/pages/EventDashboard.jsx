@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../app/api.js'
-import { activeProfile, heldCode, invitationsFor, rememberInvitation, useIdentity } from '../app/identity.js'
+import { activeProfile, heldCode, rememberInvitation, useIdentity } from '../app/identity.js'
 import { invitePath } from '../app/invite.js'
 import { ErrorNote, Notice, PageHead, Panel, ROLE_LABEL, STATUS_LABEL, Spinner, money, relative, when } from '../app/ui.jsx'
 import Wishlist from '../app/event/Wishlist.jsx'
@@ -32,8 +32,7 @@ function Timeline({ status }) {
 }
 
 /** Organizers aren't participants until they join, with an invitation like everyone else. */
-function OrganizerJoin({ event, userId, joinError }) {
-  const s = useIdentity()
+function OrganizerJoin({ event, joinError }) {
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(joinError ? { message: joinError } : null)
@@ -43,12 +42,13 @@ function OrganizerJoin({ event, userId, joinError }) {
     setBusy(true)
     setError(null)
     try {
-      let code = invitationsFor(s, event.event_id, userId)
-        .map((i) => heldCode(i.invitationId))
+      let code = (await api.listInvitations(event.event_id))
+        .filter((invitation) => invitation.status === 'active')
+        .map((invitation) => heldCode(invitation.invitation_id))
         .find(Boolean)
       if (!code) {
         const invitation = await api.createInvitation(event.event_id)
-        rememberInvitation(event.event_id, userId, invitation)
+        rememberInvitation(invitation)
         code = invitation.code
       }
       navigate(invitePath(code))
@@ -264,7 +264,7 @@ export default function EventDashboard() {
       <RecoverySummary result={recovery} />
 
       {isOrganizer && !membership?.participant_id && (
-        <OrganizerJoin event={event} userId={me.userId} joinError={location.state?.joinError} />
+        <OrganizerJoin event={event} joinError={location.state?.joinError} />
       )}
 
       <div className="dash-grid">
@@ -284,7 +284,7 @@ export default function EventDashboard() {
         </div>
         <aside className="dash-side">
           {isOrganizer && <Organizer key={`o-${me.userId}`} event={event} activeCount={activeCount} onChange={refresh} />}
-          {isOrganizer && event.status === 'open' && <Invitations key={`i-${me.userId}`} event={event} userId={me.userId} />}
+          {isOrganizer && <Invitations key={`i-${me.userId}`} event={event} />}
           <Roster roster={roster} meId={membership?.participant_id} />
           {isActive && (
             <Withdraw

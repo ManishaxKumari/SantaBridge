@@ -269,7 +269,7 @@ an identity credential. Invalid, expired, revoked, or unavailable codes return
 the same `404` response. The verified subject is limited to 30 attempts per
 minute; excess requests return `429` with a `Retry-After` header.
 
-### 3.4B Create and revoke invitation codes
+### 3.4B Create, list, and revoke invitation codes
 
 **POST** `/api/v1/events/{event_id}/invitations` (organizer only)
 
@@ -283,6 +283,30 @@ per hour; revocation is limited to 10 per organizer per hour. Rate limits are
 keyed by a hash of the verified Cognito subject and persist in the Core table.
 Excess requests return `429` with `Retry-After`. There is no per-IP limit or
 invitation use-count cap.
+
+**GET** `/api/v1/events/{event_id}/invitations` (organizer only)
+
+Returns `200 { "items": [...] }`, ordered newest first. Each item contains
+`invitation_id`, `event_id`, `created_at`, `expires_at`, and `status`, where
+status is `active`, `expired`, `revoked`, or `unavailable` (the event no longer
+accepts joins). The endpoint returns metadata only: it never returns the raw
+code or its stored digest. Non-organizers receive
+`403`; an unknown event returns `404`. DynamoDB uses the event's
+`INVITATION#` sort-key prefix and projects only the metadata fields.
+
+```json
+{
+  "items": [
+    {
+      "invitation_id": "inv_example",
+      "event_id": "evt_example",
+      "created_at": "2026-12-19T12:00:00Z",
+      "expires_at": "2026-12-26T12:00:00Z",
+      "status": "active"
+    }
+  ]
+}
+```
 
 **DELETE** `/api/v1/events/{event_id}/invitations/{invitation_id}` (organizer
 only) returns `{ "invitation_id": "...", "event_id": "...", "status":

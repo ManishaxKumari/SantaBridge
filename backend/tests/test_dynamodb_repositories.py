@@ -225,6 +225,11 @@ def test_invitation_digest_lookup_creation_and_revocation(dynamodb_repositories)
     repo.create(record)
     assert repo.get_by_digest(digest)["event_id"] == "evt_test"
     assert repo.get_by_digest(raw_code) is None
+    summaries = repo.list_for_event("evt_test")
+    assert len(summaries) == 1
+    assert summaries[0]["invitation_id"] == "inv_test"
+    assert "code_digest" not in summaries[0]
+    assert digest not in repr(summaries)
     stored = dynamodb_repositories.get_item(
         Key={"PK": f"INVITE#{digest}", "SK": "META"}, ConsistentRead=True
     )["Item"]

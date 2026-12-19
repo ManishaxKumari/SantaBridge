@@ -46,6 +46,18 @@ class InvitationRevokedResponse(BaseModel):
     status: Literal["revoked"] = "revoked"
 
 
+class InvitationSummary(BaseModel):
+    invitation_id: str
+    event_id: str
+    created_at: datetime
+    expires_at: datetime
+    status: Literal["active", "expired", "revoked", "unavailable"]
+
+
+class InvitationListResponse(BaseModel):
+    items: list[InvitationSummary]
+
+
 class MyEventMembership(BaseModel):
     event_id: str
     name: str

@@ -8,11 +8,11 @@ const KEY = 'santabridge.ui.v1'
 
 function load() {
   try {
-    // Picking keys drops the event lists that older versions stored here.
-    const { seen = {}, invitations = {} } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    return { seen, invitations }
+    // Events and invitations are fetched from the backend, never cached here.
+    const { seen = {} } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return { seen }
   } catch {
-    return { seen: {}, invitations: {} }
+    return { seen: {} }
   }
 }
 
@@ -43,33 +43,18 @@ export function useIdentity() {
 
 export const activeProfile = (s) => s?.profiles?.find((p) => p.userId === s.activeUserId) ?? null
 
-// The API has no "list invitations" route and returns a code only once. Keep the
-// invitation IDs so the organizer can still revoke after a reload, but hold the
-// secret codes in memory only.
+// The backend persists invitation metadata. Raw codes are returned only once
+// and are held in memory for the current page session; they are never persisted.
 const codes = new Map()
-const inviteKey = (eventId, userId) => `${eventId}:${userId}`
-
-/** Unexpired invitations this person created in this browser. */
-export const invitationsFor = (s, eventId, userId) =>
-  (s?.invitations?.[inviteKey(eventId, userId)] ?? []).filter((i) => new Date(i.expiresAt) > new Date())
 
 export const heldCode = (invitationId) => codes.get(invitationId) ?? null
 
-function saveInvitations(state, eventId, userId, list) {
-  save({ ...state, invitations: { ...state.invitations, [inviteKey(eventId, userId)]: list } })
-}
-
-export function rememberInvitation(eventId, userId, invitation) {
+export function rememberInvitation(invitation) {
   codes.set(invitation.invitation_id, invitation.code)
-  const state = load()
-  const entry = { invitationId: invitation.invitation_id, expiresAt: invitation.expires_at }
-  saveInvitations(state, eventId, userId, [entry, ...invitationsFor(state, eventId, userId)])
 }
 
-export function forgetInvitation(eventId, userId, invitationId) {
+export function forgetInvitation(invitationId) {
   codes.delete(invitationId)
-  const state = load()
-  saveInvitations(state, eventId, userId, invitationsFor(state, eventId, userId).filter((i) => i.invitationId !== invitationId))
 }
 
 export function rememberSeen(eventId, userId, value) {
