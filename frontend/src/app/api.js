@@ -1,3 +1,5 @@
+import { cognitoUserManager } from './cognito.js'
+
 /** Thin client for the SantaBridge FastAPI backend (/api/v1). */
 
 const BASE = (import.meta.env.VITE_API_BASE ?? '') + '/api/v1'
@@ -29,12 +31,15 @@ async function request(method, path, { body, query } = {}) {
   if (query) Object.entries(query).forEach(([k, v]) => v != null && url.searchParams.set(k, v))
   let res
   try {
+    const user = await cognitoUserManager.getUser()
+    if (!user?.access_token) throw new ApiError(401, 'unauthenticated', 'Sign in to continue.')
     res = await fetch(url, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { Authorization: `Bearer ${user.access_token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     })
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError) throw err
     throw new ApiError(0, 'network', 'Can’t reach the SantaBridge server. Start the backend on port 8000.')
   }
   const text = await res.text()
@@ -53,31 +58,32 @@ async function request(method, path, { body, query } = {}) {
 }
 
 export const api = {
+  myIdentity: () => request('GET', '/auth/me'),
   createEvent: (payload) => request('POST', '/events', { body: payload }),
   getEvent: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}`),
-  join: (eventId, userId, displayName) =>
-    request('POST', `/events/${encodeURIComponent(eventId)}/join`, { body: { user_id: userId, display_name: displayName } }),
+  join: (eventId, _userId, displayName) =>
+    request('POST', `/events/${encodeURIComponent(eventId)}/join`, { body: { display_name: displayName } }),
   participants: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/participants`),
-  withdraw: (eventId, userId, expectedDrawVersion) =>
+  withdraw: (eventId, _userId, expectedDrawVersion) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/participants/me/withdraw`, {
-      body: { user_id: userId, expected_draw_version: expectedDrawVersion ?? null },
+      body: { expected_draw_version: expectedDrawVersion ?? null },
     }),
 
-  getWishlist: (eventId, userId) => request('GET', `/events/${encodeURIComponent(eventId)}/wishlist/me`, { query: { user_id: userId } }),
-  saveWishlist: (eventId, userId, items) =>
-    request('POST', `/events/${encodeURIComponent(eventId)}/wishlist`, { body: { user_id: userId, items } }),
+  getWishlist: (eventId, _userId) => request('GET', `/events/${encodeURIComponent(eventId)}/wishlist/me`),
+  saveWishlist: (eventId, _userId, items) =>
+    request('POST', `/events/${encodeURIComponent(eventId)}/wishlist`, { body: { items } }),
 
-  getPreferences: (eventId, userId) =>
-    request('GET', `/events/${encodeURIComponent(eventId)}/participants/me/preferences`, { query: { user_id: userId } }),
-  savePreferences: (eventId, userId, preferredGiverIds) =>
+  getPreferences: (eventId, _userId) =>
+    request('GET', `/events/${encodeURIComponent(eventId)}/participants/me/preferences`),
+  savePreferences: (eventId, _userId, preferredGiverIds) =>
     request('PUT', `/events/${encodeURIComponent(eventId)}/participants/me/preferences`, {
-      body: { user_id: userId, preferred_giver_ids: preferredGiverIds },
+      body: { preferred_giver_ids: preferredGiverIds },
     }),
-  getRestrictions: (eventId, userId) =>
-    request('GET', `/events/${encodeURIComponent(eventId)}/participants/me/restrictions`, { query: { user_id: userId } }),
-  saveRestrictions: (eventId, userId, forbiddenGiverIds, forbiddenRecipientIds) =>
+  getRestrictions: (eventId, _userId) =>
+    request('GET', `/events/${encodeURIComponent(eventId)}/participants/me/restrictions`),
+  saveRestrictions: (eventId, _userId, forbiddenGiverIds, forbiddenRecipientIds) =>
     request('PUT', `/events/${encodeURIComponent(eventId)}/participants/me/restrictions`, {
-      body: { user_id: userId, forbidden_giver_ids: forbiddenGiverIds, forbidden_recipient_ids: forbiddenRecipientIds },
+      body: { forbidden_giver_ids: forbiddenGiverIds, forbidden_recipient_ids: forbiddenRecipientIds },
     }),
 
   draw: (eventId, expectedDrawVersion) =>
@@ -86,6 +92,6 @@ export const api = {
     request('POST', `/events/${encodeURIComponent(eventId)}/draws/${drawVersion}/reveal`, {
       body: { expected_draw_version: drawVersion },
     }),
-  myAssignment: (eventId, userId) =>
-    request('GET', `/events/${encodeURIComponent(eventId)}/assignments/me`, { query: { user_id: userId } }),
+  myAssignment: (eventId, _userId) =>
+    request('GET', `/events/${encodeURIComponent(eventId)}/assignments/me`),
 }

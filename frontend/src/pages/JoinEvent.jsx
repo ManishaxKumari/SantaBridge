@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../app/api.js'
-import { activeProfile, ensureProfile, membershipFor, rememberMembership, useIdentity } from '../app/identity.js'
+import { activeProfile, membershipFor, rememberMembership, useIdentity } from '../app/identity.js'
 import { ErrorNote, Field, Notice, PageHead, Panel, Spinner, money, relative, when } from '../app/ui.jsx'
 
 /** Accept a bare event id or any link that contains one. */
@@ -59,10 +59,9 @@ export default function JoinEvent() {
   const [nameError, setNameError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [apiError, setApiError] = useState(null)
-  const [someoneElse, setSomeoneElse] = useState(false)
 
   useEffect(() => {
-    if (!eventId) return
+    if (!eventId || !me) return
     let live = true
     setEvent(null)
     setLoadError(null)
@@ -73,16 +72,15 @@ export default function JoinEvent() {
     return () => {
       live = false
     }
-  }, [eventId])
+  }, [eventId, me?.userId])
 
   useEffect(() => {
     setName(me?.name ?? '')
-    setSomeoneElse(false)
   }, [me?.userId])
 
   if (!eventId) return <EnterCode />
 
-  const membership = me && !someoneElse ? membershipFor(s, me.userId, eventId) : null
+  const membership = me ? membershipFor(s, me.userId, eventId) : null
 
   const join = async (e) => {
     e.preventDefault()
@@ -90,12 +88,10 @@ export default function JoinEvent() {
     if (!name.trim()) return setNameError('Tell your friends who you are.')
     setBusy(true)
     try {
-      // Joining as a different name means a different person in this browser.
-      const profile = me && me.name.toLowerCase() === name.trim().toLowerCase() ? me : ensureProfile(name)
-      const existing = membershipFor(s, profile.userId, eventId)
+      const existing = membershipFor(s, me.userId, eventId)
       if (!existing) {
-        const participant = await api.join(eventId, profile.userId, name.trim())
-        rememberMembership(profile.userId, {
+        const participant = await api.join(eventId, me.userId, name.trim())
+        rememberMembership(me.userId, {
           eventId,
           name: event.name,
           participantId: participant.participant_id,
@@ -113,6 +109,8 @@ export default function JoinEvent() {
       setBusy(false)
     }
   }
+
+  if (eventId && !me) return <div className="narrow"><PageHead eyebrow="Join an exchange" title="Sign in to continue" /><Panel><p>Sign in before opening an event invitation.</p><Link className="btn btn-primary" to={`/login?next=${encodeURIComponent(`/join/${eventId}`)}`}>Continue to sign in</Link></Panel></div>
 
   return (
     <div className="narrow">

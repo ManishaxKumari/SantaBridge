@@ -104,6 +104,18 @@ def test_email_addition_requires_verified_access_context(auth_service):
     assert auth_service.calls[0][1]["UserAttributes"] == [{"Name": "email", "Value": "asha@example.com"}]
 
 
+def test_identity_endpoint_returns_only_verified_subject(auth_service):
+    app.dependency_overrides[auth.get_current_principal] = lambda: CognitoPrincipal(
+        subject="cognito-subject", access_token="not-returned", claims={"sub": "cognito-subject"}
+    )
+    with TestClient(app) as client:
+        response = client.get("/api/v1/auth/me")
+    assert response.status_code == 200
+    assert response.json() == {"sub": "cognito-subject"}
+    assert "access_token" not in response.text
+    app.dependency_overrides.clear()
+
+
 def test_protected_business_api_rejects_missing_bearer_token():
     app.dependency_overrides.pop(get_current_user_id, None)
     with TestClient(app) as client:
@@ -162,6 +174,9 @@ def test_verified_sub_is_used_instead_of_a_client_supplied_user_id(monkeypatch):
     app.dependency_overrides.pop(get_current_user_id, None)
     with TestClient(app) as client:
         headers = {"Authorization": f"Bearer {token}"}
+        identity = client.get("/api/v1/auth/me", headers=headers)
+        assert identity.status_code == 200
+        assert identity.json() == {"sub": "verified-organizer"}
         event = client.post("/api/v1/events", headers=headers, json={
             "name": "JWT identity event",
             "budget": {"amount": 100, "currency": "INR"},

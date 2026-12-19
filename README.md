@@ -47,17 +47,22 @@ repositories selected through environment configuration. These features are impl
 | HTTP API | Implemented for the features above | FastAPI and Pydantic |
 | Tests | Implemented | Pytest: matching, recovery, and API tests |
 | Storage | Partial persistence | Events, Participants, Draws, Wishlists, and Settings support in-memory or DynamoDB |
-| Authentication | Backend integration implemented; AWS setup blocked | Cognito phone OTP/email verification APIs and RS256 JWT validation exist. Protected routes use verified `sub`; no User Pool is provisioned because an AWS Organizations SCP blocks SMS account inspection. |
+| Authentication | Integrated; live browser E2E pending | React uses Cognito managed login with email OTP through OIDC authorization code + PKCE. FastAPI validates access-token signatures and derives identity from verified `sub`. Existing SMS OTP backend endpoints remain available. |
 | Notifications | Not implemented | Recovery returns candidate participant IDs only |
-| Frontend | Not present | React was discussed as a future option, not implemented |
-| Cloud deployment | Not configured | DynamoDB Local is supported; the Core table is deployed in `ap-south-1`; Cognito pool provisioning is blocked pending SMS permissions, and Lambda, API Gateway, EventBridge, and Amplify remain future work |
+| Frontend | Implemented | React/Vite event UI; Cognito login and bearer-token API calls are wired |
+| Cloud deployment | Not configured | Cognito pool and Core DynamoDB table exist in `ap-south-1`; Lambda, API Gateway, EventBridge, and Amplify deployment remain future work |
 
-The auth API requires `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and
-`AWS_REGION` after a pool is provisioned. The app client must allow
-`ALLOW_USER_AUTH`; the pool must use the Essentials plan with SMS OTP enabled.
-Do not treat the auth flows as live until AWS SMS sandbox, send permissions,
-India routing, and OTP delivery are verified. Read the [API design](backend/API_DESIGN.md)
-for endpoint contracts and the [roadmap](docs/ROADMAP.md) for the blocker.
+The frontend settings are in `frontend/.env.example`; copy it to
+`frontend/.env.local`. Set `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and
+`AWS_REGION` in the backend terminal before starting FastAPI. Cognito managed
+login handles email OTP; FastAPI accepts only verified access tokens. The owner
+has confirmed managed email OTP works, while a complete browser-to-live-token
+E2E through this app remains to be run. See the [API design](backend/API_DESIGN.md)
+and [roadmap](docs/ROADMAP.md).
+
+Development events created with hand-entered IDs are not automatically linked
+to Cognito subjects; use a migration or recreate test events before relying on
+those old records with authenticated accounts.
 
 The in-memory recovery flow uses in-process coordination and rollback. It does
 not provide durable transactions or multi-worker guarantees. Previously
@@ -67,7 +72,7 @@ new current draw.
 ## Architecture
 
 ```text
-Client (no frontend implemented)
+React SPA (Cognito OIDC authorization code + PKCE)
           | HTTP / JSON
           v
 FastAPI routes -> services -> selected in-memory or DynamoDB repositories
@@ -87,9 +92,9 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 |---|---|---|
 | Backend | Python, FastAPI, Pydantic | Continue local-first development |
 | Matching | Python package, Hungarian weighted matching | Performance evaluation as scale requirements become known |
-| Frontend | None | React is a proposed option |
+| Frontend | React 19, Vite, Cognito OIDC login | Static hosting and Amplify deployment |
 | Database | DynamoDB adapters for Events/Participants/Draws/Wishlists/Settings; memory by default | DynamoDB Local supported; AWS DynamoDB can be configured |
-| Authentication | Cognito access-token `sub` on protected APIs | Backend flows/verifier implemented; AWS pool is not provisioned because SMS account checks are denied |
+| Authentication | Cognito managed login, email OTP, OIDC code + PKCE; FastAPI access-token verification | Phone OTP UI and production session policies need further E2E validation |
 | Hosting / API | Local Uvicorn server | Amplify, API Gateway, and Lambda are proposed, not deployed |
 
 ## Repository layout
@@ -97,22 +102,15 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 ```text
 .
 ├── README.md
-├── docs/
-│   ├── PROJECT_OVERVIEW.md
-│   ├── ROADMAP.md
-│   └── SYSTEM_ARCHITECTURE.md
+├── docs/                    # Project overview, architecture, and roadmap
+├── frontend/                # React/Vite SPA with Cognito OIDC sign-in
+│   ├── .env.example          # Public Cognito/API configuration template
+│   └── src/
 └── backend/
     ├── API_DESIGN.md
     ├── requirements.txt
-    ├── app/
-    │   ├── api/              # Routes and dependency wiring
-    │   ├── core/             # Environment-backed application settings
-    │   ├── matching/         # Constraints, matching, scoring, validation, recovery
-    │   ├── repositories/     # Memory stores plus Event/Participant DynamoDB adapters
-    │   ├── schemas/          # Pydantic request and response models
-    │   ├── services/         # Event, participant, wishlist, settings, draw workflows
-    │   └── main.py           # FastAPI application
-    └── tests/                # Matching, recovery, and API tests
+    ├── app/                  # FastAPI routes, services, schemas, matching, repositories
+    └── tests/                # Matching, recovery, authentication, and API tests
 ```
 
 ## Setup and run locally
@@ -134,6 +132,34 @@ uvicorn app.main:app --reload
 
 The health check is at `http://127.0.0.1:8000/health`; interactive Swagger UI
 is at `http://127.0.0.1:8000/docs`.
+
+### Run the React app with Cognito
+
+In the backend PowerShell terminal, configure the existing pool and start the
+API:
+
+```powershell
+$env:COGNITO_USER_POOL_ID = "ap-south-1_Iba53vHv3"
+$env:COGNITO_APP_CLIENT_ID = "6htvh13alk1fjbsdi0utrdf80r"
+$env:AWS_REGION = "ap-south-1"
+uvicorn app.main:app --reload
+```
+
+In a second terminal:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env.local
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173/`, choose **Sign in**, and enter the email OTP on
+Cognito's hosted page. The SPA exchanges the code with PKCE and sends the
+access token to FastAPI. The app client must allow the localhost callback and
+logout URL. After sign-in, the footer confirms whether FastAPI verified the
+session through `GET /api/v1/auth/me`. Never paste OTPs or tokens into chat or
+logs.
 
 ### Use DynamoDB Local
 

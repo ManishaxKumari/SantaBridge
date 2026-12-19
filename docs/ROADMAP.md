@@ -10,9 +10,9 @@ refer to code currently present, not the original project vision.
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, own-assignment, and post-draw recovery APIs are implemented | Phases 1-3 |
 | 5. Database and persistence | **In Progress: Events/Participants/Draws/Wishlists/Settings implemented** | DynamoDB adapters, staged draw publication, conditional private-data writes, Moto tests, and live AWS verification exist; DynamoDB Local and production hardening remain | Phase 4 contracts; validate DynamoDB Local |
-| 6. Authentication, security, notifications | **In Progress: backend Cognito integration; AWS pool blocked** | Phone OTP registration/login, email verification endpoints, RS256 access-token validation, verified `sub` identity, protected API dependencies, and auth tests exist. No Cognito pool was created because an Organizations SCP denies SMS account/spend inspection; live OTP is unverified. Consent/address and notifications remain unimplemented | Phases 4-5; AWS SMS policy and route setup |
-| 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
-| 8. Testing and deployment | **In Progress** for unit/API/Moto repository tests; **Not Started** for DynamoDB Local, E2E, security, and deployment | Matching, recovery, API, and DynamoDB repository tests exist; no cloud deployment, monitoring, or logs | Phases 4-7 |
+| 6. Authentication, security, notifications | **In Progress** | Existing Cognito pool/client supports managed email OTP. React OIDC code + PKCE and FastAPI access-token verification are integrated; backend SMS OTP endpoints remain. Full live browser E2E is pending. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
+| 7. Frontend integration | **In Progress** | React/Vite event screens now use Cognito identity and authenticated API requests. Remaining: membership recovery after browser storage loss, polished auth states, and integration flow checks | Phase 4 contract; Phase 6 identity |
+| 8. Testing and deployment | **In Progress** for unit/API tests and frontend build; **Not Started** for full live E2E, security review, and deployment | Backend tests and frontend build cover local integration; no cloud deployment, monitoring, or production hardening | Phases 4-7 |
 
 ## Phase 1 — Core matching engine — Completed
 
@@ -84,8 +84,8 @@ are protected. Event, participant, draw, wishlist, and settings repositories
 can use DynamoDB or their in-memory adapters.
 `backend/API_DESIGN.md` documents the contract and remaining limitations.
 
-**Remaining:** live Cognito setup is blocked by the AWS SMS SCP; extend
-structured errors and integration tests.
+**Remaining:** finish the live Cognito browser/API check and extend structured
+error and integration coverage.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
@@ -129,96 +129,72 @@ and deployment resources only in later AWS phases.
 **Dependencies:** existing Event/Participant/Draw repository contracts and
 matching/recovery services; other domains depend on their own persistence milestones.
 
-## Phase 6 - Authentication, security, and notifications - In Progress; live Cognito setup blocked
+## Phase 6 - Authentication, security, and notifications - In Progress
 
-**Evidence:** Backend routes support phone registration/confirmation, SMS OTP
-login, email add/verification, and RS256 Cognito access-token verification for
-protected APIs. Services receive the verified Cognito `sub`; client-supplied
-`user_id` values do not select identity. Tests cover Cognito adapter calls,
-JWT signature/claims, missing bearer access, and a protected API using a signed
-test token. AWS inspection found no pool in `ap-south-1`. The current assumed
-role is explicitly denied `sms-voice:DescribeSpendLimits` and
-`sms-voice:DescribeAccountAttributes` by an AWS Organizations SCP, so sandbox,
-spend, and actual SMS delivery readiness cannot be established. No pool or
-SMS resources were created.
+**Evidence:** The existing Cognito pool/client in `ap-south-1` supports managed
+login and email OTP; the owner verified actual email delivery and a login
+redirect. The React SPA uses OIDC authorization code + PKCE and keeps its
+session in session storage. API requests send the Cognito access token; FastAPI
+checks RS256 signature, issuer, expiry, token use, and app-client binding, then
+uses the verified `sub`. `/api/v1/auth/me` provides a minimal identity check.
+Existing backend SMS OTP registration/login endpoints remain available.
 
-**Remaining:** have the AWS Organizations administrator resolve the SMS SCP
-restriction; inspect sandbox and budget/quota, configure a permitted SMS path
-and any required India DLT route, provision an Essentials User Pool with
-`SMS_OTP` and an `ALLOW_USER_AUTH` app client, then live-test registration,
-login, email verification, and JWT validation. Remove the optional legacy
-`user_id` fields after clients are migrated. Complete penetration/security
-tests; implement PII encryption/key access and retention; add idempotent
-participant-ID notifications without recipient names or assignment pairs.
+**Remaining:** complete a live browser-to-API sign-in run with this code, test
+refresh and sign-out, decide whether to add a frontend phone login choice,
+remove transitional optional `user_id` schema fields, and complete security
+review. PII consent, address management, and notification delivery remain
+unimplemented.
 
-**Dependencies:** AWS Organizations administrator for SMS access, Cognito
-pool and SMS configuration, finalized API contracts, and later consent policy.
+**Dependencies:** configured Cognito pool/client and allowed localhost callback;
+future consent policy and notification design.
 
-## Phase 7 — Frontend integration — Not Started
+## Phase 7 - Frontend integration - In Progress
 
-**Evidence:** no frontend directory or client code exists. React is a proposed
-stack choice.
+**Evidence:** React/Vite event pages exist. `/login` launches Cognito managed
+login; authenticated API calls use access tokens and no longer send
+client-selected `user_id` values.
 
-**Remaining:** implement event creation/joining, restriction and preference
-forms, private wishlist editing, draw/reveal state, own assignment view, and
-assignment update handling after recovery. Confirm UI framework and auth flow.
+**Remaining:** run a full live browser flow, recover memberships after local UI
+cache loss, improve auth-loading/error states, and implement future
+profile/contact consent flows.
 
-**Dependencies:** stable Phase 4 API, Phase 6 identity, persistence behavior.
+**Dependencies:** Phase 4 API contracts, Phase 6 identity, and persistent
+membership query support.
 
-## Phase 8 — Testing and deployment — In Progress for unit and API tests; Not Started for system testing and deployment
+## Phase 8 - Testing and deployment - In Progress for unit/API tests and frontend build; live E2E/security/deployment pending
 
-**Evidence:** matching and recovery tests plus health, event, participant,
-wishlist, preference/restriction, draw, reveal, assignment, and withdrawal
-recovery API tests exist.
-Moto repository tests cover Event, Participant, Draw, reveal, and recovery
-persistence, and the live AWS verification script covers a temporary repository
-workflow. There is no full HTTP-to-AWS integration/E2E/security suite,
-deployment template, monitoring, or cloud deployment. Use the current test run
-result rather than older recorded counts.
+**Evidence:** backend unit/API/Moto suites exist. Authentication tests verify
+signatures and claims with signed test JWTs; the frontend production build
+checks compilation. The owner confirmed hosted email OTP works, but this code
+has not yet completed a live browser sign-in followed by a protected API call.
+There is no cloud deployment, monitoring, or production security review.
 
-**Remaining:** add service and API integration tests, E2E workflows, security and
-privacy tests, concurrent draw tests, then decide and configure AWS deployment.
-Add operational logging and monitoring with sensitive data redacted.
+**Remaining:** sign in through the local SPA and confirm `/api/v1/auth/me`, test
+token refresh/logout and protected event operations, add browser E2E coverage,
+complete security review, and then plan deployment. Keep credentials and tokens
+out of logs and screenshots.
 
-**Dependencies:** API, persistence, auth, frontend; AWS decisions.
+**Dependencies:** Phases 4-7 and AWS deployment decisions.
 
 ## Immediate next priorities
 
 1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, wishlist, settings, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
 2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
-3. Resolve the AWS SMS SCP restriction and complete live Cognito phone OTP verification before enabling shared use.
+3. Complete the live SPA sign-in and `/api/v1/auth/me` verification, then validate the preserved phone OTP path separately.
 4. Resolve the product decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) before adding invitations, profile data, or privacy settings.
 5. Implement private profile/address storage and consent-aware retrieval in a separate milestone.
 
 ## Known technical limitations
 
-- Protected business APIs now require a Cognito access JWT and use verified
-  `sub`. The verifier and auth flows have only local test coverage because no
-  AWS User Pool is configured. Optional legacy `user_id` fields are ignored by
-  routes but remain in transition schemas.
-- Wishlist, current settings, Events, Participants, and Draws can use DynamoDB.
-  The memory backend remains the default.
+- Protected business APIs require a Cognito access JWT and use verified `sub`.
+  Email OTP and managed login were confirmed by the owner; the full live app
+  round trip still needs an end-to-end run. Optional legacy `user_id` fields are
+  ignored by routes but remain in schemas.
+- Old development records keyed by hand-entered IDs are not automatically
+  linked to Cognito subjects. A secure migration/recreation plan is needed to
+  use those records with authenticated accounts.
+- Wishlist, current settings, Events, Participants, and Draws can use DynamoDB;
+  the memory backend remains the default.
 - DynamoDB draw/recovery publication is atomic for the current Core-table rows,
   but DynamoDB Local and multi-process fault injection have not been exercised.
   The in-memory backend still has process-local coordination only.
-- The JWT verifier and auth flows have mock/local test coverage only; the AWS
-  pool is not provisioned, so phone OTP, email verification, and live token
-  issuer/JWKS behavior are not verified.
-- Optional legacy `user_id` fields remain in request schemas for transition
-  compatibility, but protected routes overwrite them with verified `sub`.
-- Full assignment maps are returned to the trusted caller of the pure matcher
-  and recovery functions; API/service boundaries must prevent broad disclosure.
-- Recovery metadata is participant-keyed and supports one idempotent response
-  per withdrawn participant, not a general operation history.
-- Preference weights are equal and binary, and tie shuffling is not uniform
-  sampling over optimal draws.
-- User profile, addresses, invitations, phone sharing, delivery-address consent, and private delivery-address retrieval are design-only; no related code exists.
-- No performance benchmarks, database integration tests, security tests, or deployment evidence exist.
-
-## Open design decisions and future enhancements
-
-Open questions about event lifecycle, invitations, organizer removal, wishlist
-visibility, history retention, and notification behavior are listed in
-[API_DESIGN.md](../backend/API_DESIGN.md). Possible later enhancements include
-anonymous messaging, gift delivery tracking, recommendations, and multiple
-event management; these are not current implementation commitments.

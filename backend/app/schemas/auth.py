@@ -42,6 +42,12 @@ class AuthMessageResponse(BaseModel):
     message: str
 
 
+class AuthenticatedIdentityResponse(BaseModel):
+    """Minimal identity confirmation returned after JWT verification."""
+
+    sub: str
+
+
 class PhoneLoginStartedResponse(BaseModel):
     challenge: Literal["SMS_OTP"]
     session: str

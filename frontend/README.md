@@ -23,6 +23,11 @@ npm run dev      # http://localhost:5173, proxies /api to 127.0.0.1:8000
 npm run build
 ```
 
+Copy `.env.example` to `.env.local` before starting Vite. It contains the
+existing Cognito pool, public app client, issuer, region, and localhost callback
+configuration. The app client must use authorization-code grant and allow
+`http://localhost:5173/` as both callback and sign-out URL.
+
 ## Stack
 
 React 19 · Vite · three.js + React Three Fiber + drei · GSAP ScrollTrigger · Lenis · Framer Motion
@@ -61,21 +66,24 @@ Lightformers. Nothing is downloaded at runtime except Google Fonts.
 
 | Route | What it does |
 | --- | --- |
-| `/login` | Pick or add the person you're acting as |
+| `/login` | Redirect to Cognito managed login; email OTP is entered on Cognito's page |
 | `/create` | Create an exchange (name, budget, deadlines); you join as organizer |
 | `/join`, `/join/:eventId` | Enter a code or open an invite link and join |
 | `/events` | Your exchanges |
 | `/events/:eventId` | Dashboard: wishlist, private preferences and restrictions, draw and reveal (organizer), unwrap your assignment, drop out with minimum-change recovery |
 
-Code lives in `src/app` (API client, identity, shell, shared UI, dashboard
-panels in `src/app/event`) and `src/pages`.
+Code lives in `src/app` (OIDC configuration, authenticated API client, identity
+view, shell, shared UI, dashboard panels in `src/app/event`) and `src/pages`.
 
 ## Known limits (development preview)
 
-- **Identity is not secure.** People are stored in this browser's
-  localStorage, and the backend trusts the `user_id` the client sends. The
-  profile switcher exists to demo several people from one browser. Cognito
-  must replace this before anything is public.
+- **Authentication is integrated but needs a full live browser check.** The
+  SPA uses authorization code + PKCE, keeps OIDC user state in session storage,
+  and sends the Cognito access token to FastAPI. The backend verifies signature,
+  issuer, expiry, token use, and app client. UI membership labels are cached in
+  localStorage by Cognito `sub`; these labels are not authorization evidence.
+  Email OTP is handled by Cognito managed login. The backend's SMS OTP APIs
+  remain available, but the frontend currently uses the hosted login page.
 - **Data is in memory.** Restarting the backend wipes every event.
 - **No "recipient's wishlist" view.** The backend has no endpoint that lets a
   giver read their recipient's wishlist, so the assignment card shows only a

@@ -6,10 +6,10 @@ draw-generation, reveal, own-assignment retrieval, and participant withdrawal/
 recovery endpoints. Events, Participants, Draws, Assignments, reveal state,
 recovery metadata, Wishlists, Preferences, and Restrictions can use DynamoDB
 repositories. Draw-time settings are also captured in the draw version for
-recovery. Cognito authentication APIs and JWT validation are implemented in
-the backend, but no User Pool is provisioned because SMS inspection is denied
-by an AWS Organizations service control policy. Notification delivery is not
-implemented. The `SantaBridgeCore` table is
+recovery. The existing Cognito User Pool and app client are configured in
+`ap-south-1`; the SPA uses OIDC authorization code + PKCE for managed email OTP,
+and FastAPI verifies Cognito access JWTs. A full live SPA-to-API check remains
+pending. Notification delivery is not implemented. The `SantaBridgeCore` table is
 provisioned in `ap-south-1`; API hosting and other AWS integrations are not deployed.
 
 ## 1. Current backend and matching interfaces
@@ -19,8 +19,8 @@ package and FastAPI routes for health, events, participants, wishlists,
 participant preferences/restrictions, draw generation/reveal, own-assignment
 retrieval, and participant withdrawal/recovery. Event, participant, draw,
 wishlist, and settings repositories are selectable between in-memory and
-DynamoDB implementations. Authentication code validates Cognito access tokens;
-the User Pool is not yet configured in AWS. Personal profile/address
+DynamoDB implementations. Authentication validates Cognito access tokens from
+the configured User Pool. Personal profile/address
 persistence is not implemented.
 
 Public matching functions exported from `app.matching`:
@@ -60,16 +60,26 @@ Wishlist and settings writes condition-check an open event and active membership
 Hard restrictions and soft preferences used by a draw are captured in its
 version record so recovery retains those rules.
 
-## 1A. Cognito authentication endpoints (backend implemented; AWS pool pending)
+## 1A. Cognito authentication (frontend OIDC and backend verification)
 
-The backend supports Cognito phone registration and passwordless SMS OTP login.
-Protected routes require a Cognito **access token**, validated for RS256
-signature, issuer, expiration, `token_use=access`, and matching `client_id`.
-The principal comes only from the verified `sub` claim. OTPs and tokens are not
-logged.
+The existing Cognito User Pool is `ap-south-1_Iba53vHv3` in `ap-south-1` and
+the SPA app client is `6htvh13alk1fjbsdi0utrdf80r`. The owner has confirmed that
+managed login delivers an email OTP and redirects to the registered localhost
+callback. Email OTP entry and verification happen on Cognito's managed login
+page; SantaBridge does not receive or log the OTP.
+
+The React SPA uses OIDC authorization code grant with PKCE. The OIDC library
+creates a verifier/challenge pair, exchanges the returned code using the
+verifier, and stores the session in browser session storage. Protected FastAPI
+calls send the Cognito **access token** as a bearer token; the ID token is not
+used for API authorization, and clients do not send a trusted `user_id`.
+FastAPI validates JWT signature, issuer, expiry, `token_use=access`, and
+app-client ID, then services use the verified `sub`.
 
 | Method and URL | Purpose | Request | Response |
 |---|---|---|---|
+| Cognito managed login `/oauth2/authorize` | Sign in through email OTP in the browser | OIDC authorization-code request with PKCE, `openid email phone` scopes | Redirect to `http://localhost:5173/` with a one-time authorization code; the SPA completes the code exchange |
+| GET `/api/v1/auth/me` | Verify bearer token and return minimal identity | Bearer access token; no JSON body | `{ "sub": "verified-cognito-sub" }` |
 | POST `/api/v1/auth/register/phone` | Start registration | `{ "phone_number": "+919876543210", "name": "Asha" }` | 202 with confirmation requirement and masked delivery destination |
 | POST `/api/v1/auth/register/phone/confirm` | Confirm phone ownership | `{ "phone_number": "+919876543210", "code": "123456" }` | Confirmation message |
 | POST `/api/v1/auth/login/phone` | Send login OTP | `{ "phone_number": "+919876543210" }` | 202 with `SMS_OTP` challenge and Cognito session |
@@ -77,23 +87,26 @@ logged.
 | POST `/api/v1/auth/me/email` | Add email after phone login | `{ "email": "asha@example.com" }` | 202 verification-requested message |
 | POST `/api/v1/auth/me/email/verify` | Confirm email ownership | `{ "code": "123456" }` | Verification message |
 
-The registration/login endpoints are public; email endpoints require a valid
-access token. E.164 phone formatting and OTP code shape are validated. Existing
+The phone registration/login endpoints are public; email-management and
+`/auth/me` endpoints require a valid access token. E.164 phone formatting and
+OTP code shape are validated. Existing
 optional `user_id` request properties remain only for transition compatibility;
 routes replace them with the verified `sub` before calling business services.
 For protected business operations, event reads and rosters require an active
 member or organizer; draw and reveal require the organizer; own wishlist,
 settings, assignment, and withdrawal use only the caller's active membership.
 
-Configure `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and `AWS_REGION`
-after creating the pool. Configure phone number as the username attribute,
-auto-verify `phone_number`, use the Essentials feature plan, and allow
-`SMS_OTP`. The app client must have no secret, allow `ALLOW_USER_AUTH`, and be
-allowed to write the `name` and `email` attributes. AWS inspection
-found no existing pool, and an Organizations SCP explicitly denies SMS account
-and spend-limit inspection. The pool has therefore not been provisioned, and
-OTP delivery has not been live-tested. Cognito charges by MAU; SMS is billed
-separately at destination-dependent rates. See [ROADMAP](../docs/ROADMAP.md).
+Configure the backend with `COGNITO_USER_POOL_ID=ap-south-1_Iba53vHv3`,
+`COGNITO_APP_CLIENT_ID=6htvh13alk1fjbsdi0utrdf80r`, and `AWS_REGION=ap-south-1`.
+The frontend configuration is in `frontend/.env.example`. The app client must
+allow authorization-code grant and the localhost callback/logout URL. It must
+be a public SPA client with no client secret; confirm this in the Cognito
+console before relying on browser code exchange. If it has a secret, do not
+expose or paste it; configure a public app client for the SPA. The owner reports
+successful live managed email OTP, but this repository has not completed a full
+browser login followed by a live bearer-token request to `/api/v1/auth/me`.
+JWT signature and claim checks have automated signed-token tests. See
+[ROADMAP](../docs/ROADMAP.md).
 
 ## 2. API conventions
 
@@ -871,8 +884,8 @@ count. Memory mode does not provide multi-process or restart guarantees.
 
 1. **Own assignment only:** `/assignments/me` has no giver/participant selector
    and returns the row for the participant resolved from the caller identity.
-   Identity is derived from the verified Cognito access-token `sub`. The User
-   Pool is not provisioned yet, so live identity verification is pending.
+   Identity is derived from the verified Cognito access-token `sub`. The
+   existing pool is configured; a live SPA-to-protected-API verification run is pending.
 2. **Organizer privacy:** organizer rights cover event administration, not
    participants' assignments, preferences, restrictions, or wishlists. An
    organizer who is also a participant may retrieve only their own assignment.
@@ -909,8 +922,8 @@ count. Memory mode does not provide multi-process or restart guarantees.
 
 The endpoints in this section are future contracts for the expanded gifting
 platform. They do not change the currently implemented API contracts. The
-phone OTP, email verification, and JWT identity plumbing is implemented; the
-pool itself is not provisioned in AWS. Optional legacy `user_id` fields on
+phone OTP API, managed email OTP login, and JWT identity plumbing are
+implemented. Optional legacy `user_id` fields on
 existing request schemas are ignored as identity inputs. Future services must
 continue to derive identity only from a verified Cognito JWT `sub`.
 

@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { activeProfile, switchProfile, useIdentity } from './identity.js'
+import { api } from './api.js'
+import { activeProfile, useIdentity } from './identity.js'
 
 function ProfileMenu() {
   const s = useIdentity()
   const me = activeProfile(s)
   const [open, setOpen] = useState(false)
   const ref = useRef()
-  const navigate = useNavigate()
   const location = useLocation()
+  const auth = s.auth
 
   useEffect(() => {
     const close = (e) => !ref.current?.contains(e.target) && setOpen(false)
@@ -34,7 +35,7 @@ function ProfileMenu() {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label={`Acting as ${me.name}. Switch person`}
+        aria-label={`Signed in as ${me.name}`}
       >
         <span className="avatar" aria-hidden="true">
           {me.name.slice(0, 1).toUpperCase()}
@@ -54,27 +55,11 @@ function ProfileMenu() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18 }}
           >
-            <p className="menu-label">Acting as</p>
-            {s.profiles.map((p) => (
-              <button
-                key={p.userId}
-                role="menuitemradio"
-                aria-checked={p.userId === me.userId}
-                className={`menu-item ${p.userId === me.userId ? 'is-current' : ''}`}
-                onClick={() => {
-                  switchProfile(p.userId)
-                  setOpen(false)
-                }}
-              >
-                <span className="avatar avatar-sm" aria-hidden="true">
-                  {p.name.slice(0, 1).toUpperCase()}
-                </span>
-                {p.name}
-              </button>
-            ))}
+            <p className="menu-label">Signed in</p>
+            <p className="menu-item">{me.name}</p>
             <hr />
-            <button className="menu-item" role="menuitem" onClick={() => navigate(`/login?next=${encodeURIComponent(location.pathname)}`)}>
-              + Add or manage people
+            <button className="menu-item" role="menuitem" onClick={() => auth.signoutRedirect()}>
+              Sign out
             </button>
           </motion.div>
         )}
@@ -85,6 +70,20 @@ function ProfileMenu() {
 
 export default function AppShell() {
   const location = useLocation()
+  const identity = useIdentity()
+  const [apiIdentity, setApiIdentity] = useState(null)
+  useEffect(() => {
+    if (!identity.auth.isAuthenticated) {
+      setApiIdentity(null)
+      return
+    }
+    let current = true
+    const expectedSub = identity.auth.user?.profile?.sub
+    api.myIdentity()
+      .then((result) => current && setApiIdentity({ ok: result.sub === expectedSub }))
+      .catch(() => current && setApiIdentity({ ok: false }))
+    return () => { current = false }
+  }, [identity.auth.isAuthenticated, identity.auth.user?.profile?.sub])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [location.pathname])
@@ -109,8 +108,10 @@ export default function AppShell() {
         <Outlet />
       </main>
       <footer className="app-foot">
-        Development preview: people are stored in this browser and the server trusts them. Real sign-in (Cognito) comes
-        next.
+        {!identity.auth.isAuthenticated ? 'Sign in with Amazon Cognito to use protected features.' :
+          apiIdentity?.ok ? 'Cognito sign-in and FastAPI access-token verification are active.' :
+            apiIdentity ? 'Cognito sign-in succeeded, but the backend could not verify this session.' :
+              'Checking the signed-in session with FastAPI…'}
       </footer>
     </div>
   )

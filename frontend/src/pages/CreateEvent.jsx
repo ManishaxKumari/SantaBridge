@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../app/api.js'
-import { activeProfile, ensureProfile, rememberMembership, rememberOrganized, useIdentity } from '../app/identity.js'
+import { activeProfile, rememberMembership, rememberOrganized, useIdentity } from '../app/identity.js'
 import { ErrorNote, Field, PageHead, Panel } from '../app/ui.jsx'
 
 const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'AED', 'JPY']
@@ -23,7 +23,7 @@ export default function CreateEvent() {
   const navigate = useNavigate()
   const [form, setForm] = useState({
     name: 'Christmas Exchange',
-    yourName: '',
+    displayName: me?.name ?? '',
     amount: '1500',
     currency: 'INR',
     joinDeadline: inDays(7),
@@ -37,7 +37,7 @@ export default function CreateEvent() {
   const validate = () => {
     const e = {}
     if (!form.name.trim()) e.name = 'Give your exchange a name.'
-    if (!me && !form.yourName.trim()) e.yourName = 'We need your name so you can join your own exchange.'
+    if (!form.displayName.trim()) e.displayName = 'Choose how your friends will see you.'
     const amt = Number(form.amount)
     if (!(amt > 0)) e.amount = 'Budget must be more than zero.'
     else if (!/^\d+(\.\d{1,2})?$/.test(form.amount.trim())) e.amount = 'Use at most two decimal places.'
@@ -57,17 +57,16 @@ export default function CreateEvent() {
     if (!validate()) return
     setBusy(true)
     try {
-      const profile = me ?? ensureProfile(form.yourName)
       const event = await api.createEvent({
         name: form.name.trim(),
         budget: { amount: form.amount.trim(), currency: form.currency },
         join_deadline: new Date(form.joinDeadline).toISOString(),
         wishlist_deadline: new Date(form.wishlistDeadline).toISOString(),
       })
-      rememberOrganized(event.event_id, profile.userId)
+      rememberOrganized(event.event_id, me.userId)
       // The organizer takes part in their own exchange.
-      const participant = await api.join(event.event_id, profile.userId, profile.name)
-      rememberMembership(profile.userId, {
+      const participant = await api.join(event.event_id, me.userId, form.displayName.trim())
+      rememberMembership(me.userId, {
         eventId: event.event_id,
         name: event.name,
         participantId: participant.participant_id,
@@ -81,6 +80,8 @@ export default function CreateEvent() {
     }
   }
 
+  if (!me) return <div className="narrow"><PageHead eyebrow="New exchange" title="Sign in first" /><Panel><p>Sign in with your email before creating an event.</p><Link className="btn btn-primary" to={`/login?next=${encodeURIComponent('/create')}`}>Continue to sign in</Link></Panel></div>
+
   return (
     <div className="narrow">
       <PageHead eyebrow="New exchange" title="Create an event">
@@ -91,11 +92,9 @@ export default function CreateEvent() {
           <Field label="Event name" id="ev-name" error={errors.name}>
             <input id="ev-name" maxLength={120} value={form.name} onChange={set('name')} />
           </Field>
-          {!me && (
-            <Field label="Your name" id="your-name" error={errors.yourName} hint="You’ll join as the organizer.">
-              <input id="your-name" maxLength={120} value={form.yourName} onChange={set('yourName')} placeholder="e.g. Priya" />
-            </Field>
-          )}
+          <Field label="Your display name" id="display-name" error={errors.displayName} hint="This name is shown to people in this exchange, not your email address.">
+            <input id="display-name" maxLength={120} value={form.displayName} onChange={set('displayName')} />
+          </Field>
           <div className="row-2">
             <Field label="Gift budget" id="amount" error={errors.amount} hint="Per person, roughly.">
               <div className="input-group">

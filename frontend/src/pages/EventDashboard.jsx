@@ -112,6 +112,7 @@ export default function EventDashboard() {
   }, [me?.userId])
 
   const refresh = useCallback(async () => {
+    if (!me) return
     try {
       const [e, p] = await Promise.all([api.getEvent(eventId), api.participants(eventId)])
       setEvent(e)
@@ -120,10 +121,11 @@ export default function EventDashboard() {
     } catch (err) {
       setError(err)
     }
-  }, [eventId])
+  }, [eventId, me?.userId])
 
   // Keep in step with what other people do (joins, draws, dropouts).
   useEffect(() => {
+    if (!me) return
     refresh()
     const t = setInterval(() => document.visibilityState === 'visible' && refresh(), 6000)
     window.addEventListener('focus', refresh)
@@ -142,6 +144,8 @@ export default function EventDashboard() {
       .then((p) => rememberMembership(me.userId, { eventId, name: event.name, participantId: p.participant_id, role: isOrganizer ? 'organizer' : 'participant' }))
       .catch(() => {})
   }, [me?.userId, membership, event?.status, eventId])
+
+  if (!me) return <div className="narrow"><PageHead eyebrow="Exchange" title="Sign in to continue" /><Panel><p>Sign in to see event details and participate.</p><Link className="btn btn-primary" to={`/login?next=${encodeURIComponent(`/events/${eventId}`)}`}>Continue to sign in</Link></Panel></div>
 
   if (error && !event)
     return (

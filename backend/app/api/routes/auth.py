@@ -12,6 +12,7 @@ from app.core.auth import (
 )
 from app.schemas.auth import (
     AddEmailRequest,
+    AuthenticatedIdentityResponse,
     AuthMessageResponse,
     PhoneLoginRequest,
     PhoneLoginStartedResponse,
@@ -24,6 +25,14 @@ from app.schemas.auth import (
 )
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
+
+
+@router.get("/me", response_model=AuthenticatedIdentityResponse)
+def get_my_identity(
+    principal: CognitoPrincipal = Depends(get_current_principal),
+) -> AuthenticatedIdentityResponse:
+    """Confirm the caller's identity using only the verified access-token sub."""
+    return AuthenticatedIdentityResponse(sub=principal.subject)
 
 
 def _raise_cognito_http(exc: Exception) -> None:

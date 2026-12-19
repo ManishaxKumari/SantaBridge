@@ -5,11 +5,12 @@ complete gifting platform**. Events, Participants, draws, assignments, reveal
 state, recovery idempotency records, wishlists, and settings can use DynamoDB
 repositories. All domains retain in-memory adapters for tests/local development.
 DynamoDB Local setup is documented, and the Core table is provisioned in AWS
-`ap-south-1`; the application itself is not deployed. Cognito phone OTP and
-JWT integration code is present, but no User Pool has been provisioned because
-an Organizations SCP blocks SMS account inspection. Lambda, API Gateway,
-EventBridge, Amplify, a frontend, user addresses, and event privacy/sharing
-features are not implemented.
+`ap-south-1`; the API itself is not deployed. A Cognito User Pool and app client
+are manually configured in `ap-south-1`; the owner confirmed hosted email OTP
+works. The React SPA now uses OIDC authorization code + PKCE and FastAPI
+verifies access JWTs. A complete live browser-to-API run is still pending.
+Lambda, API Gateway, EventBridge, Amplify hosting, user addresses, and event
+privacy/sharing features are not implemented.
 
 See [Database Design](../DATABASE_DESIGN.md) for the proposed DynamoDB schema,
 access patterns, authorization details, transaction plan, and migration path;
@@ -21,7 +22,7 @@ contracts.
 ```mermaid
 flowchart TB
   subgraph Implemented[Implemented local application]
-    Client[Swagger or HTTP client]
+    Client[React SPA or Swagger/HTTP client]
     FastAPI[FastAPI app]
     Routes[Health, Cognito auth, event, participant, wishlist, settings, draw, assignment routes]
     Services[Event, participant, wishlist, settings, draw, withdrawal services]
@@ -29,7 +30,9 @@ flowchart TB
     DB[(Configured DynamoDB Core table or DynamoDB Local)]
     Match[Pure Python matching and recovery package]
     Tests[Pytest unit and API tests]
-    Client --> FastAPI --> Routes --> Services
+    CurrentCognito[Existing Cognito User Pool / managed login]
+    Client -->|OIDC code + PKCE| CurrentCognito
+    Client -->|Bearer access JWT| FastAPI --> Routes --> Services
     Services --> Repositories
     Repositories --> DB
     Services --> Match
@@ -72,10 +75,10 @@ and EventBridge do not share an atomic transaction.
 | DynamoDB Wishlist/Settings repositories | Implemented; selectable | Wishlists, preferences, and restrictions persist in Core-table event partitions. Wishlist read resolves membership by `user_id`; settings keys are participant- and event-scoped. Writes condition-check event-open and active-member state. |
 | Other repositories | In-memory only | User profiles, addresses, event privacy, invitations, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
-| Cognito API and JWT verifier | Implemented; AWS integration blocked | Phone registration/confirmation, SMS OTP login, email add/verify, and RS256 access-token checks are implemented and locally tested with mocks/signed test keys. No pool exists in `ap-south-1`; SMS sandbox/spend checks are denied by an Organizations SCP, so actual OTP delivery and live Cognito JWT verification remain untested. |
-| User/contact profile and saved addresses | Not implemented | No user registration, phone verification, email verification, or address repository/API exists. |
+| Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client supports managed login; owner confirmed email OTP and redirect. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. Phone OTP endpoints remain in backend. Automated tests cover signed test JWTs; the new SPA flow still needs live end-to-end verification. |
+| User/contact profile and saved addresses | Not implemented | Cognito owns sign-in identity; no application profile, phone/email management UI, or address repository/API exists. |
 | Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
-| AWS deployment | Not implemented | The Core DynamoDB table is provisioned in `ap-south-1`. Live AWS verification passed for event/member writes, wishlist/settings persistence, and draw/recovery history. Temporary records were removed. The API is not deployed; Cognito pool provisioning is blocked pending SMS permissions, while Lambda, API Gateway, EventBridge, Amplify, and production IAM hardening remain future work. |
+| AWS deployment | Not implemented | Core DynamoDB and Cognito pool/client exist in `ap-south-1`; API hosting is not deployed. Lambda, API Gateway, EventBridge, Amplify hosting, and production IAM hardening remain future work. |
 | Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
 ### Current routes and services
@@ -183,13 +186,16 @@ one to the logical entities.
 
 ### Identity mapping
 
-The backend implements Cognito phone registration/login and JWT verification,
-but the AWS User Pool is not provisioned because SMS account inspection is
-denied by an Organizations SCP. The app stores no OTP. Protected routes derive
-the user key from the verified token `sub` and pass it to services; there is no
-separate internal Users table yet. Legacy body `user_id` fields are overwritten
-before service calls. Actual OTP delivery and live Cognito/JWKS behavior remain
-unverified until AWS SMS setup is available.
+The SPA redirects users to the existing Cognito managed login page. OIDC
+authorization code + PKCE returns a one-time code to the registered frontend
+callback, where the OIDC client exchanges it and stores the session in
+`sessionStorage`. The app sends only the access token to FastAPI. The API
+validates the signature using the user pool JWKS plus issuer, expiry, token-use,
+and client binding, and passes the verified `sub` to services. The owner
+confirmed Cognito email OTP delivery and hosted login, but the application has
+not yet been exercised end-to-end through a live token and protected API call.
+The backend's SMS OTP endpoints remain available. There is no separate internal
+Users table; legacy body `user_id` values are ignored as identity inputs.
 
 ### Phone-number visibility
 
@@ -260,9 +266,11 @@ sequenceDiagram
   participant Core as Core table
   participant Vault as Private table
   participant M as Matching package
-  U->>C: Register and verify mobile with OTP
-  C-->>UI: Verified identity token
-  UI->>API: Create event or join with invitation code
+  U->>C: Sign in using managed login email OTP
+  C-->>UI: Authorization code after OIDC flow
+  UI->>C: Exchange code with PKCE verifier
+  C-->>UI: Access token and session
+  UI->>API: Create event or join with bearer access token
   API->>Core: Store event membership and privacy defaults
   U->>API: Set independent phone/address consent, wishlist, restrictions
   API->>Core: Store event-scoped inputs and address ID consent
@@ -287,13 +295,13 @@ records.
 
 | AWS service | Proposed responsibility | Current status |
 |---|---|---|
-| Amazon Cognito | Signup/sign-in, OTP for mobile, optional email verification, JWT identity | Backend adapter and JWT verifier implemented; User Pool and SMS delivery not provisioned or live verified |
+| Amazon Cognito | Managed login, OTP factors, OIDC tokens, JWT identity | Pool/client configured in `ap-south-1`; owner confirmed email OTP works. SPA integration and backend verifier implemented; full live app E2E pending |
 | API Gateway | HTTPS routing, throttling, JWT authorizer, request size limits | Not configured |
 | AWS Lambda | Run API/service code and background consumers | Not configured |
 | DynamoDB | Core workflow table, conditional writes, future Streams | Core table provisioned in `ap-south-1`; Event/Participant/Draw adapters and live verification implemented. Private-data table and Streams not configured |
 | AWS KMS / IAM | Encryption and least-privilege access to PII and invitation HMAC secrets | Not configured |
 | Amazon EventBridge | Route committed notification/outbox events to consumers | Not configured |
-| AWS Amplify | Host a future web client | No frontend exists |
+| AWS Amplify | Host the React web client | Frontend exists locally; Amplify hosting not configured |
 
 ## 10. Error handling, validation, and observability
 
@@ -319,8 +327,7 @@ conflicts, and failed outbox delivery without logging sensitive values.
    address, invitation, and privacy consent without putting boto3 in services.
 3. Implement and test DynamoDB repositories, IAM/KMS policies, TTL cleanup,
    conditional writes, staging, and pointer commits in an isolated AWS account.
-4. Resolve the AWS Organizations SMS deny, check sandbox and delivery costs,
-   provision the Essentials User Pool/app client, and live-verify OTP and JWTs.
+4. Verify the app client is public (no secret), complete live SPA email-OTP sign-in and `/api/v1/auth/me`, then separately validate SMS delivery and cost settings.
    Remove transitional `user_id` request fields after clients are migrated.
 5. Add new sensitive APIs only after service authorization and repository
    consistency tests exist.
