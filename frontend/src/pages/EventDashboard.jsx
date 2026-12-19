@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../app/api.js'
-import { activeProfile, forgetMembership, isOrganizer as organizes, membershipFor, rememberMembership, useIdentity } from '../app/identity.js'
-import { CopyButton, ErrorNote, Notice, PageHead, Panel, STATUS_LABEL, Spinner, money, relative, when } from '../app/ui.jsx'
+import { activeProfile, heldCode, invitationsFor, rememberInvitation, useIdentity } from '../app/identity.js'
+import { invitePath } from '../app/invite.js'
+import { ErrorNote, Notice, PageHead, Panel, ROLE_LABEL, STATUS_LABEL, Spinner, money, relative, when } from '../app/ui.jsx'
 import Wishlist from '../app/event/Wishlist.jsx'
 import DrawSettings from '../app/event/DrawSettings.jsx'
 import Organizer from '../app/event/Organizer.jsx'
+import Invitations from '../app/event/Invitations.jsx'
 import Assignment from '../app/event/Assignment.jsx'
 import Withdraw from '../app/event/Withdraw.jsx'
 
@@ -29,17 +31,46 @@ function Timeline({ status }) {
   )
 }
 
-function Invite({ eventId }) {
-  const link = `${window.location.origin}/join/${eventId}`
+/** Organizers aren't participants until they join, with an invitation like everyone else. */
+function OrganizerJoin({ event, userId, joinError }) {
+  const s = useIdentity()
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(joinError ? { message: joinError } : null)
+  const canJoin = event.status === 'open' && new Date(event.join_deadline) > new Date()
+
+  const join = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      let code = invitationsFor(s, event.event_id, userId)
+        .map((i) => heldCode(i.invitationId))
+        .find(Boolean)
+      if (!code) {
+        const invitation = await api.createInvitation(event.event_id)
+        rememberInvitation(event.event_id, userId, invitation)
+        code = invitation.code
+      }
+      navigate(invitePath(code))
+    } catch (err) {
+      setError(err)
+      setBusy(false)
+    }
+  }
+
   return (
-    <Panel kicker="Bring your people" title="Invite link" className="panel-invite">
-      <div className="invite">
-        <code className="invite-link">{link}</code>
-        <CopyButton text={link} label="Copy link" />
+    <Panel>
+      <div className="stack">
+        <p>You’re organizing this exchange but not taking part{canJoin ? ' yet' : ''}.</p>
+        <ErrorNote error={error} />
+        {canJoin && (
+          <div className="btn-row">
+            <button className="btn btn-primary" onClick={join} disabled={busy}>
+              {busy ? 'One moment…' : 'Take part too'}
+            </button>
+          </div>
+        )}
       </div>
-      <p className="small muted">
-        Or share the code <code>{eventId}</code>
-      </p>
     </Panel>
   )
 }
@@ -92,14 +123,17 @@ function RecoverySummary({ result }) {
   )
 }
 
+/** Dropped out, and not the organizer, so the server no longer shows them the event. */
+const hasLeft = (m) => m?.role === 'member' && m.participant_status === 'withdrawn'
+
 export default function EventDashboard() {
   const { eventId } = useParams()
   const [params, setParams] = useSearchParams()
   const s = useIdentity()
   const me = activeProfile(s)
-  const membership = me ? membershipFor(s, me.userId, eventId) : null
-  const isOrganizer = organizes(s, eventId, me?.userId)
+  const location = useLocation()
 
+  const [membership, setMembership] = useState(null)
   const [event, setEvent] = useState(null)
   const [roster, setRoster] = useState(null)
   const [error, setError] = useState(null)
@@ -114,7 +148,23 @@ export default function EventDashboard() {
   const refresh = useCallback(async () => {
     if (!me) return
     try {
+      let mine = (await api.myEvents()).find((m) => m.event_id === eventId) ?? null
+      // The server closes the event and roster to people who dropped out.
+      if (hasLeft(mine)) {
+        setMembership(mine)
+        setError(null)
+        return
+      }
       const [e, p] = await Promise.all([api.getEvent(eventId), api.participants(eventId)])
+      if (!mine && e.status === 'open') {
+        // Memberships created before the My Events index stay unlisted until the
+        // backfill runs; while the event is open the server can still identify them.
+        mine = await api.getPreferences(eventId, me.userId).then(
+          (prefs) => ({ participant_id: prefs.participant_id }),
+          () => null,
+        )
+      }
+      setMembership(mine)
       setEvent(e)
       setRoster(p.items)
       setError(null)
@@ -135,23 +185,30 @@ export default function EventDashboard() {
     }
   }, [refresh])
 
-  // Lost local membership (cleared storage)? The server can still identify an
-  // active participant while the event is open.
-  useEffect(() => {
-    if (!me || membership || !event || event.status !== 'open') return
-    api
-      .getPreferences(eventId, me.userId)
-      .then((p) => rememberMembership(me.userId, { eventId, name: event.name, participantId: p.participant_id, role: isOrganizer ? 'organizer' : 'participant' }))
-      .catch(() => {})
-  }, [me?.userId, membership, event?.status, eventId])
-
   if (!me) return <div className="narrow"><PageHead eyebrow="Exchange" title="Sign in to continue" /><Panel><p>Sign in to see event details and participate.</p><Link className="btn btn-primary" to={`/login?next=${encodeURIComponent(`/events/${eventId}`)}`}>Continue to sign in</Link></Panel></div>
+
+  if (hasLeft(membership))
+    return (
+      <div className="narrow">
+        <PageHead eyebrow="Secret Santa" title={membership.name} />
+        {recovery ? (
+          <RecoverySummary result={recovery} />
+        ) : (
+          <Panel>
+            <p className="muted">You dropped out of this exchange.</p>
+          </Panel>
+        )}
+        <p>
+          <Link to="/events">Back to your exchanges</Link>
+        </p>
+      </div>
+    )
 
   if (error && !event)
     return (
       <div className="narrow">
         <PageHead eyebrow="Exchange" title={error.status === 404 ? 'Exchange not found' : 'Couldn’t load this exchange'} />
-        <ErrorNote error={error.status === 404 ? { message: 'It may have been created on a server that has since restarted (data is in memory for now).' } : error} onRetry={refresh} />
+        <ErrorNote error={error.status === 404 ? { message: 'It doesn’t exist, or you’re not part of it. If you were invited, open the invite link your organizer shared.' } : error} onRetry={refresh} />
         <Link to="/events">Back to your exchanges</Link>
       </div>
     )
@@ -162,13 +219,14 @@ export default function EventDashboard() {
       </div>
     )
 
-  const meP = membership ? roster.find((p) => p.participant_id === membership.participantId) : null
+  const isOrganizer = event.organizer_id === me.userId
+  const meP = roster.find((p) => p.participant_id === membership?.participant_id) ?? null
   const activeCount = roster.filter((p) => p.status === 'active').length
   const isActive = meP?.status === 'active'
 
   return (
     <div className="dash">
-      <PageHead eyebrow={isOrganizer ? 'You’re organizing' : 'Secret Santa'} title={event.name}>
+      <PageHead eyebrow={ROLE_LABEL[membership?.role ?? (isOrganizer ? 'organizer' : 'member')]} title={event.name}>
         <div className="dash-meta">
           <span className={`status status-${event.status}`}>{STATUS_LABEL[event.status]}</span>
           <dl className="facts">
@@ -205,25 +263,9 @@ export default function EventDashboard() {
       {error && <ErrorNote error={error} onRetry={refresh} />}
       <RecoverySummary result={recovery} />
 
-      {!me ? (
-        <Panel>
-          <p>Sign in to take part in this exchange.</p>
-          <Link className="btn btn-primary" to={`/login?next=/events/${eventId}`}>
-            Sign in
-          </Link>
-        </Panel>
-      ) : !membership ? (
-        <Panel>
-          <p>
-            {me.name}, you haven’t joined this exchange{event.status !== 'open' ? ', and names have already been drawn.' : ' yet.'}
-          </p>
-          {event.status === 'open' && (
-            <Link className="btn btn-primary" to={`/join/${eventId}`}>
-              Join as {me.name}
-            </Link>
-          )}
-        </Panel>
-      ) : null}
+      {isOrganizer && !membership?.participant_id && (
+        <OrganizerJoin event={event} userId={me.userId} joinError={location.state?.joinError} />
+      )}
 
       <div className="dash-grid">
         <div className="dash-main">
@@ -236,17 +278,14 @@ export default function EventDashboard() {
           )}
           {meP && !isActive && !recovery && (
             <Panel>
-              <p className="muted">You dropped out of this exchange.</p>
-              <button className="btn btn-ghost btn-sm" onClick={() => forgetMembership(me.userId, eventId)}>
-                Remove from my list
-              </button>
+              <p className="muted">You dropped out of this exchange, but you’re still its organizer.</p>
             </Panel>
           )}
         </div>
         <aside className="dash-side">
           {isOrganizer && <Organizer key={`o-${me.userId}`} event={event} activeCount={activeCount} onChange={refresh} />}
-          {event.status === 'open' && <Invite eventId={eventId} />}
-          <Roster roster={roster} meId={membership?.participantId} />
+          {isOrganizer && event.status === 'open' && <Invitations key={`i-${me.userId}`} event={event} userId={me.userId} />}
+          <Roster roster={roster} meId={membership?.participant_id} />
           {isActive && (
             <Withdraw
               key={`x-${me.userId}`}
