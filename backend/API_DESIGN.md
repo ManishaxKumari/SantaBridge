@@ -3,7 +3,8 @@
 This document defines the business HTTP contract. The current FastAPI app
 implements health, event, participant, wishlist, preference, restriction,
 draw-generation, reveal, own-assignment retrieval, and participant withdrawal/
-recovery endpoints. Events, Participants, Draws, Assignments, reveal state,
+recovery endpoints. My Events membership listing and invitation-code management
+are also implemented. Events, Participants, Invitations, Draws, Assignments, reveal state,
 recovery metadata, Wishlists, Preferences, and Restrictions can use DynamoDB
 repositories. Draw-time settings are also captured in the draw version for
 recovery. The existing Cognito User Pool and app client are configured in
@@ -46,8 +47,8 @@ not be serialized directly into a participant-facing response.
 
 ### Event, Participant, Draw, Wishlist, and Settings persistence configuration (implemented)
 
-The existing Event and Participant API paths and Pydantic request/response
-shapes are unchanged. `STORAGE_BACKEND=memory` (default) selects the existing
+Existing Event and Participant response shapes remain unchanged; joining now
+requires a valid invitation code. `STORAGE_BACKEND=memory` (default) selects the existing
 in-memory adapters. `STORAGE_BACKEND=dynamodb` selects DynamoDB adapters for
 Events, Participants, Draws, Wishlists, and Preferences/Restrictions; they share `DYNAMODB_TABLE_NAME` (default
 `SantaBridgeCore`) and use `AWS_REGION` (default `ap-south-1`) plus optional
@@ -201,20 +202,40 @@ Statuses: `200`, `401`, `403` caller is not a member/organizer, `404` unknown
 event.
 
 Authentication: required. Authorization: organizer and active event members.
-Invitation-link preview, if needed, should be a separate limited endpoint.
+Invitees use a separate limited preview endpoint described below.
 
-### 3.3 Join an event
+### 3.3 Preview event details by event ID (limited preview)
+
+**GET** `/api/v1/events/{event_id}/invite`
+
+Purpose: let an authenticated user who has not joined inspect the basic details
+needed to decide whether to join. This endpoint is separate from member-only
+event detail retrieval.
+
+Request JSON: none.
+
+Response `200` includes only `event_id`, `name`, `budget`, `join_deadline`,
+`status`, and `active_participant_count`. It omits organizer identity, wishlist
+deadline, draw version, and all participant-private data.
+
+Statuses: `200`, `401` unauthenticated, `404` unknown event.
+
+Authentication: Cognito bearer token required. Authorization: any authenticated
+user with the opaque event ID may view this limited preview. This route does not
+grant membership or join eligibility; use the invitation-code resolve route.
+
+### 3.4 Join an event
 
 **POST** `/api/v1/events/{event_id}/join`
 
-Purpose: join an open event before its join deadline. Authentication is
-required. The optional legacy `user_id` field is ignored; the service uses the
-verified Cognito `sub`. Invitation-token validation is not implemented yet.
+Purpose: join an open event before its join deadline using an unexpired,
+unrevoked invitation. Authentication is required. The service uses the
+verified Cognito `sub`; caller-supplied identity is not accepted.
 
 Request:
 
 ```json
-{ "user_id": "dev-user-123", "display_name": "Sam" }
+{ "code": "one-time-returned-high-entropy-code", "display_name": "Sam" }
 ```
 
 Response `201`:
@@ -229,14 +250,55 @@ Response `201`:
 }
 ```
 
-Statuses: `201`, `401` missing or invalid access token, `404` event not found,
-`409` already joined or event not open, `410` join deadline passed, `422`
-invalid request.
+Statuses: `201`, `401` missing or invalid access token, `404` invalid, expired,
+revoked, mismatched-event invitation or unknown event, `409` already joined or
+event not open, `410` event join deadline passed, `422` invalid request.
 
 Authentication: Cognito access token required. A user may have only one
-participant record per event. Invitation validation is not implemented yet.
+participant record per event. Membership and active count are written
+atomically with a final invitation validity check in DynamoDB mode.
 
-### 3.4 List participants
+### 3.4A Resolve an invitation code
+
+**POST** `/api/v1/invitations/resolve`
+
+Request: `{ "code": "..." }`. The response includes only event ID, name,
+budget, join deadline, status, and active participant count. It does not return
+organizer identity or private data. Authentication is required; a code is not
+an identity credential. Invalid, expired, revoked, or unavailable codes return
+the same `404` response.
+
+### 3.4B Create and revoke invitation codes
+
+**POST** `/api/v1/events/{event_id}/invitations` (organizer only)
+
+Request: `{ "expires_in_hours": 168 }`; allowed range is 1–720 hours, default
+168. The server caps code expiry at the event's join deadline. Response `201`:
+`{ "invitation_id": "inv_...", "event_id": "evt_...",
+"code": "...", "expires_at": "..." }`. The high-entropy code is returned
+only once; only its SHA-256 digest is persisted. Codes are reusable until
+expiry or organizer revocation. Use-count limits and rate limiting are not
+implemented.
+
+**DELETE** `/api/v1/events/{event_id}/invitations/{invitation_id}` (organizer
+only) returns `{ "invitation_id": "...", "event_id": "...", "status":
+"revoked" }`. Non-organizers receive `403`; missing/inactive codes receive
+`404`. DynamoDB conditionally checks validity in the membership transaction,
+so a concurrently revoked code cannot complete a new join.
+
+### 3.4C List my event memberships
+
+**GET** `/api/v1/events/me`
+
+Returns `{ "items": [...] }` for the verified Cognito `sub` only. Each item
+contains event name, budget, status/version/deadlines/count and the caller's
+participant ID, membership status, display name, and join time. No other
+participant's private input or assignment is returned. Empty membership is
+`200` with an empty array. DynamoDB performs a direct `USER#{sub}` partition
+query without a table scan. Organizer-created events are not included unless
+the organizer has also joined as a participant.
+
+### 3.5 List participants
 
 **GET** `/api/v1/events/{event_id}/participants`
 
@@ -264,10 +326,9 @@ Response `200`:
 Statuses: `200`, `401`, `403`, `404`, `422` invalid pagination.
 
 Authentication: required. Authorization: organizer and active event members.
-The current development route has no authorization until authentication is
-integrated; it returns roster fields only and omits `user_id` and private data.
+It returns roster fields only and omits `user_id` and private data.
 
-### 3.5 Submit and retrieve hard restrictions
+### 3.6 Submit and retrieve hard restrictions
 
 **PUT** `/api/v1/events/{event_id}/participants/me/restrictions`
 
@@ -314,7 +375,7 @@ Authentication: Cognito access token required. The service maps
 `forbidden_recipient_ids` to `(current_participant_id, recipient_id)`. Responses
 contain only the caller's settings.
 
-### 3.6 Submit and retrieve soft preferences
+### 3.7 Submit and retrieve soft preferences
 
 **PUT** `/api/v1/events/{event_id}/participants/me/preferences`
 
@@ -350,7 +411,7 @@ giver-to-recipient score. It cannot enable a self or
 forbidden edge because the matching engine builds candidates from hard
 constraints independently. Responses contain only the caller's preferences.
 
-### 3.7 Submit or update a wishlist
+### 3.8 Submit or update a wishlist
 
 **POST** `/api/v1/events/{event_id}/wishlist`
 
@@ -413,7 +474,7 @@ invalid product name, price, or request shape.
 Authentication: Cognito access token required. The service checks that the
 verified subject maps to an active participant in this event.
 
-### 3.8 Retrieve my wishlist
+### 3.9 Retrieve my wishlist
 
 **GET** `/api/v1/events/{event_id}/wishlist/me`
 
@@ -428,7 +489,7 @@ response never accepts a participant ID and never returns another participant's
 wishlist. A missing/inactive participant receives `403`; an unknown event gets
 `404`.
 
-### 3.9 Generate a draw
+### 3.10 Generate a draw
 
 **POST** `/api/v1/events/{event_id}/draws`
 
@@ -467,7 +528,7 @@ does not advance the event version or retain a draw record. The internal
 assignment map is persisted in the draw repository but is never included in
 this response.
 
-### 3.10 Reveal a draw
+### 3.11 Reveal a draw
 
 **POST** `/api/v1/events/{event_id}/draws/{draw_version}/reveal`
 
@@ -504,7 +565,7 @@ Authentication: Cognito access token required. The route checks the verified
 subject against the event organizer. The organizer
 receives no assignments. Notification delivery is not implemented.
 
-### 3.11 Fetch the current user's assignment
+### 3.12 Fetch the current user's assignment
 
 **GET** `/api/v1/events/{event_id}/assignments/me`
 
@@ -538,12 +599,12 @@ draw-version selector.
 Organizers who are not active participants cannot use this endpoint to view
 assignments. There is no normal API route for arbitrary or historical draws.
 
-### 3.11a Fetch the current user's recipient's wishlist
+### 3.13 Fetch the current user's recipient's wishlist
 
 **GET** `/api/v1/events/{event_id}/assignments/me/wishlist`
 
-Purpose: let a giver shop for the one person they drew. Runs exactly the same
-checks as 3.11 (revealed event, active caller, valid current assignment), then
+Purpose: let a giver shop for the one person they drew. Runs the same
+authorization and current-version checks as the own-assignment endpoint, then
 returns that recipient's saved wishlist. Cognito access token is required.
 
 Request JSON: none. No participant, recipient or user selector is accepted, so
@@ -585,7 +646,7 @@ wishlist is never returned. The response carries no user IDs.
 Statuses: `200`, `403` caller is not an active participant, `404` event not
 found, `409` draw is not revealed or the current assignment is invalid.
 
-### 3.12 Withdraw a participant and recover
+### 3.14 Withdraw a participant and recover
 
 **POST** `/api/v1/events/{event_id}/participants/me/withdraw`
 
@@ -707,12 +768,11 @@ class EventResponse(APIModel):
     active_participant_count: int | None = Field(default=None, ge=0)
 
 class JoinEventRequest(APIModel):
-    # Compatibility only; routes overwrite it with the verified Cognito sub.
-    user_id: OpaqueId | None = None
+    code: Annotated[str, Field(min_length=32, max_length=128)]
     display_name: Annotated[str, Field(min_length=1, max_length=120)]
 
 class ParticipantJoinRequest(APIModel):
-    user_id: OpaqueId | None = None  # Legacy input; ignored by routes.
+    code: Annotated[str, Field(min_length=32, max_length=128)]
     display_name: Annotated[str, Field(min_length=1, max_length=120)]
 
 class ParticipantResponse(APIModel):
@@ -965,7 +1025,7 @@ count. Memory mode does not provide multi-process or restart guarantees.
    endpoints. Return non-enumerating `404` behavior where event membership
    itself is sensitive.
 
-## 6A. Proposed user profile, invitation, and sharing APIs (not implemented)
+## 6A. Proposed user profile and sharing APIs (not implemented)
 
 The endpoints in this section are future contracts for the expanded gifting
 platform. They do not change the currently implemented API contracts. The
@@ -1014,40 +1074,6 @@ or assignment responses by default.
 
 Do not include phone or email fields in an address response. Encrypt address
 content at rest and never log request/response bodies.
-
-### Event invitations and joining
-
-**POST** `/api/v1/events/{event_id}/invitations`
-
-- **Purpose:** create/rotate an invitation code.
-- **Request:** optional `expires_at` and `max_uses`; server generates the code.
-- **Response:** `{ "invite_id": "inv_opaque", "invitation_code": "...",
-  "expires_at": "..." }`. The raw code is returned once and is not stored.
-- **Authorization:** event organizer only. `403` non-organizer, `404` event,
-  `409` invalid event state, `422` invalid expiry/limit. Rate-limit creation.
-
-**DELETE** `/api/v1/events/{event_id}/invitations/{invite_id}` revokes that
-code. Organizer only; idempotent for an already-revoked code. It never returns
-the raw code.
-
-**POST** `/api/v1/events/{event_id}/join` (future production request)
-
-- **Request:** `{ "invitation_code": "...", "display_name": "Asha" }`.
-  Identity comes from Cognito, not request JSON. The current local-only request
-  remains `{ "user_id": "...", "display_name": "..." }` until auth/invites
-  are implemented.
-- **Response:** current `ParticipantResponse` shape; the roster response never
-  includes contact information. Membership is one record per user per event.
-- **Authorization:** valid Cognito principal plus valid event invitation;
-  invitation grants join eligibility, not identity. Event must be open, before
-  deadline, under capacity, and caller must not already be a member. Invalid
-  codes receive a non-enumerating `404` or generic `403` by policy; `409` is
-  used for duplicate/full/closed membership conditions and `410` for expiry.
-  Join and membership-count increment must commit atomically.
-
-Code strength, expiry, reuse/use-count rules, and whether invite links can be
-transferred remain product decisions. Code lookup is by stored digest, not a
-plain-text code.
 
 ### Event-scoped phone sharing
 

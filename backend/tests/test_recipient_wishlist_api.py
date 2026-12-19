@@ -10,6 +10,7 @@ from app.api.dependencies import (
     get_event_repository,
     get_participant_repository,
     get_settings_repository,
+    get_invitation_repository,
     get_wishlist_repository,
 )
 from app.main import app
@@ -18,6 +19,8 @@ from app.repositories.event_repository import InMemoryEventRepository
 from app.repositories.participant_repository import InMemoryParticipantRepository
 from app.repositories.settings_repository import InMemorySettingsRepository
 from app.repositories.wishlist_repository import InMemoryWishlistRepository
+from app.repositories.invitation_repository import InMemoryInvitationRepository
+from conftest import join_with_test_invitation
 
 USERS = ["asha", "bilal", "chen"]
 
@@ -30,6 +33,7 @@ def client():
         get_settings_repository: InMemorySettingsRepository(),
         get_draw_repository: InMemoryDrawRepository(),
         get_wishlist_repository: InMemoryWishlistRepository(),
+        get_invitation_repository: InMemoryInvitationRepository(),
     }
     def provide(store):
         return lambda: store
@@ -53,10 +57,7 @@ def _setup(client, *, reveal=True):
     ).json()["event_id"]
     participant_ids = {}
     for user in USERS:
-        res = client.post(
-            f"/api/v1/events/{event_id}/join",
-            json={"user_id": user, "display_name": user.title()},
-        )
+        res = join_with_test_invitation(client, event_id, user, user.title())
         assert res.status_code == 201
         participant_ids[res.json()["participant_id"]] = user
         saved = client.post(

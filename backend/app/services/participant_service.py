@@ -45,7 +45,13 @@ class ParticipantService:
         self._participants = participant_repository
         self._event_service = EventService(event_repository)
 
-    def join_event(self, event_id: str, request: ParticipantJoinRequest) -> ParticipantResponse:
+    def join_event(
+        self,
+        event_id: str,
+        request: ParticipantJoinRequest,
+        *,
+        invitation_digest: str | None = None,
+    ) -> ParticipantResponse:
         with self._mutation_lock:
             event = self._event_service.get_event(event_id)
             if event.status != "open":
@@ -63,7 +69,9 @@ class ParticipantService:
                 joined_at=datetime.now(timezone.utc),
             )
             try:
-                self._participants.add(participant, request.user_id)
+                self._participants.add(
+                    participant, request.user_id, invitation_digest=invitation_digest
+                )
             except DuplicateMembershipError as exc:
                 raise ParticipantConflictError(
                     "User has already joined this event."

@@ -66,7 +66,7 @@ export default function JoinEvent() {
     setEvent(null)
     setLoadError(null)
     api
-      .getEvent(eventId)
+      .getInvitePreview(eventId)
       .then((e) => live && setEvent(e))
       .catch((e) => live && setLoadError(e))
     return () => {
@@ -151,22 +151,7 @@ export default function JoinEvent() {
             <Notice
               tone="success"
               title={`${me.name}, you’re already in.`}
-              action={
-                <div className="btn-row">
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => {
-                      setSomeoneElse(true)
-                      setName('')
-                    }}
-                  >
-                    Not {me.name}?
-                  </button>
-                  <Link className="btn btn-primary btn-sm" to={`/events/${eventId}`}>
-                    Open event
-                  </Link>
-                </div>
-              }
+              action={<Link className="btn btn-primary btn-sm" to={`/events/${eventId}`}>Open event</Link>}
             />
           ) : event.status !== 'open' ? (
             <Notice tone="error" title="Names have already been drawn">

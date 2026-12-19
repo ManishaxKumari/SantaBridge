@@ -11,6 +11,27 @@ from app.api.dependencies import get_current_user_id
 from app.main import app
 
 
+def create_test_invitation(client, event_id: str, organizer_id: str = "local-organizer") -> str:
+    response = client.post(
+        f"/api/v1/events/{event_id}/invitations",
+        params={"user_id": organizer_id},
+        json={"expires_in_hours": 24},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["code"]
+
+
+def join_with_test_invitation(
+    client, event_id: str, user_id: str, display_name: str
+):
+    code = create_test_invitation(client, event_id)
+    return client.post(
+        f"/api/v1/events/{event_id}/join",
+        params={"user_id": user_id},
+        json={"code": code, "display_name": display_name},
+    )
+
+
 @pytest.fixture(autouse=True)
 def legacy_test_identity():
     async def identity_from_test_request(request: Request) -> str:

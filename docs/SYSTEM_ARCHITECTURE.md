@@ -24,9 +24,9 @@ flowchart TB
   subgraph Implemented[Implemented local application]
     Client[React SPA or Swagger/HTTP client]
     FastAPI[FastAPI app]
-    Routes[Health, Cognito auth, event, participant, wishlist, settings, draw, assignment routes]
-    Services[Event, participant, wishlist, settings, draw, withdrawal services]
-    Repositories[In-memory or DynamoDB Event, Participant, Draw, Wishlist, and Settings repositories]
+    Routes[Health, Cognito auth, event, membership, invitation, participant, wishlist, settings, draw, assignment routes]
+    Services[Event, membership, invitation, participant, wishlist, settings, draw, withdrawal services]
+    Repositories[In-memory or DynamoDB Event, Participant, Invitation, Draw, Wishlist, and Settings repositories]
     DB[(Configured DynamoDB Core table or DynamoDB Local)]
     Match[Pure Python matching and recovery package]
     Tests[Pytest unit and API tests]
@@ -68,12 +68,14 @@ and EventBridge do not share an atomic transaction.
 |---|---|---|
 | FastAPI application | Implemented | Registers health plus versioned business routers. Swagger is available at `/docs` locally. |
 | API routes | Implemented | Parse HTTP input, call services, serialize schemas, map errors. They do not generate assignments themselves. |
-| Services | Implemented | Event, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. Cognito `sub` is the API identity; optional legacy `user_id` request fields are overwritten before service calls. |
+| Services | Implemented | Event, membership, invitation, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. Cognito `sub` is the API identity; legacy `user_id` fields still present on older schemas are ignored for identity. |
 | In-memory repositories | Implemented | Events, participants, wishlists, settings, and draws have memory adapters for tests/local use. |
 | DynamoDB Event/Participant repositories | Implemented; selectable | Persist event and membership records in the configured Core table; conditional transactions protect duplicate joins and participant count/status changes and increment a roster revision used to reject stale draw publication. |
 | DynamoDB Draw repository | Implemented; selectable with `STORAGE_BACKEND=dynamodb` | Persists staged/versioned draws, per-giver assignment rows, reveal/superseded state, and withdrawal recovery metadata in the Core table. Staging and atomic pointer publication prevent partial versions from becoming current. |
 | DynamoDB Wishlist/Settings repositories | Implemented; selectable | Wishlists, preferences, and restrictions persist in Core-table event partitions. Wishlist read resolves membership by `user_id`; settings keys are participant- and event-scoped. Writes condition-check event-open and active-member state. |
-| Other repositories | In-memory only | User profiles, addresses, event privacy, invitations, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
+| DynamoDB Invitation repository | Implemented; selectable | Stores only a SHA-256 digest, expiration and revocation metadata in `SantaBridgeCore`; organizer event index supports revocation without scans. |
+| User membership index | Implemented for new joins | Writes `USER#{CognitoSub}` / `EVENT#{eventId}` in the same membership transaction. My Events queries this partition, then fetches event metadata by key. Existing rows require backfill. |
+| Other repositories | In-memory only / not implemented | User profiles, addresses, event privacy, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
 | Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client supports managed login; owner confirmed email OTP and redirect. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. Phone OTP endpoints remain in backend. Automated tests cover signed test JWTs; the new SPA flow still needs live end-to-end verification. |
 | User/contact profile and saved addresses | Not implemented | Cognito owns sign-in identity; no application profile, phone/email management UI, or address repository/API exists. |
@@ -83,7 +85,7 @@ and EventBridge do not share an atomic transaction.
 
 ### Current routes and services
 
-Current API capabilities include event creation/retrieval (persistable through the DynamoDB adapter); participant join,
+Current API capabilities include event creation/retrieval and My Events membership listing (persistable through DynamoDB); expiring, revocable invitation creation/resolve/join flows; participant join,
 roster, and withdrawal; self-service wishlist; self-service preferences and
 restrictions; organizer draw generation/reveal; own-assignment retrieval; and
 withdrawal recovery before reveal and after reveal. The exact paths and current

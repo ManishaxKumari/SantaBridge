@@ -15,6 +15,7 @@ from app.repositories.draw_repository import InMemoryDrawRepository, StoredDraw
 from app.repositories.event_repository import InMemoryEventRepository
 from app.repositories.participant_repository import InMemoryParticipantRepository
 from app.repositories.settings_repository import InMemorySettingsRepository
+from conftest import join_with_test_invitation
 
 
 @pytest.fixture
@@ -50,10 +51,7 @@ def create_event(client):
 
 
 def join(client, event_id, user_id):
-    response = client.post(
-        f"/api/v1/events/{event_id}/join",
-        json={"user_id": user_id, "display_name": user_id.title()},
-    )
+    response = join_with_test_invitation(client, event_id, user_id, user_id.title())
     assert response.status_code == 201
     return response.json()["participant_id"]
 

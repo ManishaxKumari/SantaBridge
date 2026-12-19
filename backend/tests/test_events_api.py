@@ -84,3 +84,30 @@ def test_get_unknown_event_returns_404(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Event not found."
+
+
+def test_invitee_can_fetch_minimal_event_preview_before_joining(client):
+    created = client.post("/api/v1/events", json=valid_payload()).json()
+
+    response = client.get(
+        f"/api/v1/events/{created['event_id']}/invite?user_id=invitee-sub"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "event_id": created["event_id"],
+        "name": created["name"],
+        "budget": created["budget"],
+        "join_deadline": created["join_deadline"],
+        "status": "open",
+        "active_participant_count": 0,
+    }
+    assert "organizer_id" not in response.json()
+    assert "draw_version" not in response.json()
+    assert "wishlist_deadline" not in response.json()
+
+
+def test_invite_preview_for_unknown_event_returns_404(client):
+    response = client.get("/api/v1/events/evt_missing/invite")
+
+    assert response.status_code == 404

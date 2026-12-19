@@ -39,13 +39,15 @@ def _is_conditional_failure(error: ClientError) -> bool:
 
 
 class ParticipantRepository(Protocol):
-    def add(self, participant: ParticipantResponse, user_id: str) -> None: ...
+    def add(self, participant: ParticipantResponse, user_id: str, invitation_digest: str | None = None) -> None: ...
 
     def get_by_user(self, event_id: str, user_id: str) -> ParticipantResponse | None: ...
 
     def list_by_event(self, event_id: str) -> list[ParticipantResponse]: ...
 
     def set_status(self, participant_id: str, status: str) -> ParticipantResponse | None: ...
+
+    def list_by_user(self, user_id: str) -> list[dict[str, object]]: ...
 
 
 class InMemoryParticipantRepository:
@@ -57,7 +59,7 @@ class InMemoryParticipantRepository:
         self._participants: dict[str, ParticipantResponse] = {}
         self._user_by_participant: dict[str, str] = {}
 
-    def add(self, participant: ParticipantResponse, user_id: str) -> None:
+    def add(self, participant: ParticipantResponse, user_id: str, invitation_digest: str | None = None) -> None:
         if self.get_by_user(participant.event_id, user_id) is not None:
             raise DuplicateMembershipError("User has already joined this event.")
         self._participants[participant.participant_id] = participant
@@ -84,6 +86,13 @@ class InMemoryParticipantRepository:
         self._participants[participant_id] = updated
         return updated
 
+    def list_by_user(self, user_id: str) -> list[dict[str, object]]:
+        rows = []
+        for participant_id, participant in self._participants.items():
+            if self._user_by_participant[participant_id] == user_id:
+                rows.append({**participant.model_dump(mode="python"), "user_id": user_id})
+        return sorted(rows, key=lambda row: row["joined_at"], reverse=True)
+
 
 class DynamoDBParticipantRepository:
     """DynamoDB adapter using the existing repository methods.
@@ -100,7 +109,7 @@ class DynamoDBParticipantRepository:
         self._client = table.meta.client
         self._table_name = table.name
 
-    def add(self, participant: ParticipantResponse, user_id: str) -> None:
+    def add(self, participant: ParticipantResponse, user_id: str, invitation_digest: str | None = None) -> None:
         event_pk = f"EVENT#{participant.event_id}"
         participant_pk = f"PARTICIPANT#{participant.participant_id}"
         member = {
@@ -131,58 +140,66 @@ class DynamoDBParticipantRepository:
             "event_id": participant.event_id,
             "user_id": user_id,
         }
+        user_event = {
+            "PK": f"USER#{user_id}",
+            "SK": f"EVENT#{participant.event_id}",
+            "entity_type": "USER_EVENT_MEMBERSHIP",
+            "event_id": participant.event_id,
+            "participant_id": participant.participant_id,
+            "user_id": user_id,
+            "display_name": participant.display_name,
+            "status": participant.status,
+            "joined_at": participant.joined_at.isoformat(),
+        }
+        membership_transaction = [
+            {"Put": {"TableName": self._table_name, "Item": member,
+                     "ConditionExpression": "attribute_not_exists(PK)"}},
+            {"Put": {"TableName": self._table_name, "Item": user_guard,
+                     "ConditionExpression": "attribute_not_exists(PK)"}},
+            {"Put": {"TableName": self._table_name, "Item": id_lookup,
+                     "ConditionExpression": "attribute_not_exists(PK)"}},
+            {"Put": {"TableName": self._table_name, "Item": user_event,
+                     "ConditionExpression": "attribute_not_exists(PK)"}},
+        ]
+        if invitation_digest:
+            membership_transaction.append({"ConditionCheck": {
+                "TableName": self._table_name,
+                "Key": {"PK": f"INVITE#{invitation_digest}", "SK": "META"},
+                "ConditionExpression": (
+                    "event_id = :event_id AND revoked = :not_revoked "
+                    "AND expires_at_epoch > :now"
+                ),
+                "ExpressionAttributeValues": {
+                    ":event_id": participant.event_id,
+                    ":not_revoked": False,
+                    ":now": Decimal(str(participant.joined_at.timestamp())),
+                },
+            }})
+        membership_transaction.append(
+            {"Update": {
+                "TableName": self._table_name,
+                "Key": {"PK": event_pk, "SK": "META"},
+                "UpdateExpression": (
+                    "SET active_participant_count = "
+                    "if_not_exists(active_participant_count, :zero) + :one, "
+                    "participant_revision = if_not_exists(participant_revision, :zero) + :one, "
+                    "updated_at = :joined_at"
+                ),
+                "ConditionExpression": (
+                    "attribute_exists(PK) AND entity_type = :event "
+                    "AND #status = :open AND join_deadline_epoch >= :joined_at_epoch"
+                ),
+                "ExpressionAttributeNames": {"#status": "status"},
+                "ExpressionAttributeValues": {
+                    ":zero": 0, ":one": 1, ":event": "EVENT", ":open": "open",
+                    ":joined_at": participant.joined_at.isoformat(),
+                    ":joined_at_epoch": Decimal(str(participant.joined_at.timestamp())),
+                },
+            }}
+        )
         try:
             self._client.transact_write_items(
-                TransactItems=[
-                    {
-                        "Put": {
-                            "TableName": self._table_name,
-                            "Item": member,
-                            "ConditionExpression": "attribute_not_exists(PK)",
-                        }
-                    },
-                    {
-                        "Put": {
-                            "TableName": self._table_name,
-                            "Item": user_guard,
-                            "ConditionExpression": "attribute_not_exists(PK)",
-                        }
-                    },
-                    {
-                        "Put": {
-                            "TableName": self._table_name,
-                            "Item": id_lookup,
-                            "ConditionExpression": "attribute_not_exists(PK)",
-                        }
-                    },
-                    {
-                        "Update": {
-                            "TableName": self._table_name,
-                            "Key": {"PK": event_pk, "SK": "META"},
-                            "UpdateExpression": (
-                                "SET active_participant_count = "
-                                "if_not_exists(active_participant_count, :zero) + :one, "
-                                "participant_revision = if_not_exists(participant_revision, :zero) + :one, "
-                                "updated_at = :joined_at"
-                            ),
-                            "ConditionExpression": (
-                                "attribute_exists(PK) AND entity_type = :event "
-                                "AND #status = :open AND join_deadline_epoch >= :joined_at_epoch"
-                            ),
-                            "ExpressionAttributeNames": {"#status": "status"},
-                            "ExpressionAttributeValues": {
-                                    ":zero": 0,
-                                    ":one": 1,
-                                    ":event": "EVENT",
-                                    ":open": "open",
-                                    ":joined_at": participant.joined_at.isoformat(),
-                                    ":joined_at_epoch": Decimal(
-                                        str(participant.joined_at.timestamp())
-                                    ),
-                                },
-                        }
-                    },
-                ]
+                TransactItems=membership_transaction
             )
         except ClientError as exc:
             if _is_conditional_failure(exc):
@@ -232,6 +249,22 @@ class DynamoDBParticipantRepository:
             request["ExclusiveStartKey"] = last_key
         participants = [_participant_from_item(item) for item in items]
         return sorted(participants, key=lambda participant: participant.joined_at)
+
+    def list_by_user(self, user_id: str) -> list[dict[str, object]]:
+        rows: list[dict[str, object]] = []
+        request = {
+            "KeyConditionExpression": "PK = :pk AND begins_with(SK, :event_prefix)",
+            "ExpressionAttributeValues": {":pk": f"USER#{user_id}", ":event_prefix": "EVENT#"},
+            "ConsistentRead": True,
+        }
+        while True:
+            page = self._table.query(**request)
+            rows.extend(page.get("Items", []))
+            last_key = page.get("LastEvaluatedKey")
+            if last_key is None:
+                break
+            request["ExclusiveStartKey"] = last_key
+        return sorted(rows, key=lambda row: str(row["joined_at"]), reverse=True)
 
     def set_status(
         self, participant_id: str, status: str
@@ -298,6 +331,22 @@ class DynamoDBParticipantRepository:
                                 ":zero": 0,
                                 ":event": "EVENT",
                                 ":changed_at": changed_at,
+                            },
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self._table_name,
+                            "Key": {
+                                "PK": f"USER#{lookup['user_id']}",
+                                "SK": f"EVENT#{event_id}",
+                            },
+                            "UpdateExpression": "SET #status = :new_status",
+                            "ConditionExpression": "participant_id = :participant_id",
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {
+                                ":new_status": status,
+                                ":participant_id": participant_id,
                             },
                         }
                     },

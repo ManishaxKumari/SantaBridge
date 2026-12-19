@@ -13,6 +13,7 @@ from app.main import app
 from app.repositories.event_repository import InMemoryEventRepository
 from app.repositories.participant_repository import InMemoryParticipantRepository
 from app.repositories.wishlist_repository import InMemoryWishlistRepository
+from conftest import join_with_test_invitation
 
 
 @pytest.fixture
@@ -48,10 +49,7 @@ def create_event(client, status="open"):
 
 
 def join(client, event_id, user_id="user-1", display_name="Asha"):
-    response = client.post(
-        f"/api/v1/events/{event_id}/join",
-        json={"user_id": user_id, "display_name": display_name},
-    )
+    response = join_with_test_invitation(client, event_id, user_id, display_name)
     assert response.status_code == 201
     return response.json()
 

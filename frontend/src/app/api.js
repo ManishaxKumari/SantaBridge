@@ -61,6 +61,7 @@ export const api = {
   myIdentity: () => request('GET', '/auth/me'),
   createEvent: (payload) => request('POST', '/events', { body: payload }),
   getEvent: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}`),
+  getInvitePreview: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/invite`),
   join: (eventId, _userId, displayName) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/join`, { body: { display_name: displayName } }),
   participants: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/participants`),

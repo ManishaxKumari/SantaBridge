@@ -4,14 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import (
     get_current_user_id, get_event_repository, get_participant_repository,
-    get_participant_service, get_withdrawal_service,
+    get_invitation_service, get_participant_service, get_withdrawal_service,
 )
 from app.repositories.event_repository import EventRepository
 from app.repositories.participant_repository import ParticipantRepository
 from app.matching import MatchingError
 from app.schemas.draws import RecoveryResponse
+from app.schemas.invitations import InvitationJoinRequest
 from app.schemas.participants import (
-    ParticipantJoinRequest,
     ParticipantListResponse,
     ParticipantResponse,
     ParticipantWithdrawalRequest,
@@ -23,6 +23,7 @@ from app.services.participant_service import (
     ParticipantConflictError,
     ParticipantService,
 )
+from app.services.membership_service import InvitationNotFoundError, InvitationService
 from app.services.draw_service import (
     DrawConflictError,
     DrawPersistenceError,
@@ -40,14 +41,18 @@ router = APIRouter(tags=["participants"])
 )
 def join_event(
     event_id: str,
-    request: ParticipantJoinRequest,
-    service: ParticipantService = Depends(get_participant_service),
+    request: InvitationJoinRequest,
+    service: InvitationService = Depends(get_invitation_service),
     user_id: str = Depends(get_current_user_id),
 ) -> ParticipantResponse:
     try:
-        return service.join_event(event_id, request.model_copy(update={"user_id": user_id}))
+        return service.join(
+            request.code, user_id, request.display_name, expected_event_id=event_id
+        )
+    except InvitationNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Invitation is invalid or expired.") from exc
     except EventNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="Event not found.") from exc
+        raise HTTPException(status_code=404, detail="Invitation is invalid or expired.") from exc
     except JoinDeadlinePassedError as exc:
         raise HTTPException(status_code=410, detail=str(exc)) from exc
     except ParticipantConflictError as exc:

@@ -185,14 +185,27 @@ def test_verified_sub_is_used_instead_of_a_client_supplied_user_id(monkeypatch):
         })
         assert event.status_code == 201
         assert event.json()["organizer_id"] == "verified-organizer"
+        invitation = client.post(
+            f"/api/v1/events/{event.json()['event_id']}/invitations",
+            headers=headers,
+            json={"expires_in_hours": 24},
+        )
+        assert invitation.status_code == 201
         joined = client.post(
             f"/api/v1/events/{event.json()['event_id']}/join",
             headers=headers,
-            json={"user_id": "spoofed-client-id", "display_name": "Asha"},
+            json={"code": invitation.json()["code"], "display_name": "Asha"},
         )
         assert joined.status_code == 201
         roster = client.get(
             f"/api/v1/events/{event.json()['event_id']}/participants", headers=headers
         )
         assert roster.status_code == 200
+        memberships = client.get(
+            "/api/v1/events/me?user_id=spoofed-client-id", headers=headers
+        )
+        assert memberships.status_code == 200
+        assert [item["event_id"] for item in memberships.json()["items"]] == [
+            event.json()["event_id"]
+        ]
     get_settings.cache_clear()

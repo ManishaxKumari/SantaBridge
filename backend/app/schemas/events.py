@@ -57,3 +57,16 @@ class EventResponse(BaseModel):
     draw_version: int = Field(default=0, ge=0)
     created_at: datetime
     active_participant_count: int | None = Field(default=None, ge=0)
+
+
+class EventInvitePreview(BaseModel):
+    """Minimal event details shown to an authenticated, not-yet-joined invitee."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    event_id: str
+    name: str
+    budget: EventBudget
+    join_deadline: datetime
+    status: Literal["open", "drawn", "revealed", "closed"]
+    active_participant_count: int | None = Field(default=None, ge=0)

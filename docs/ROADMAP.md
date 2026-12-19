@@ -8,9 +8,9 @@ refer to code currently present, not the original project vision.
 | 1. Core matching engine | **Completed** | `constraints.py`, `graph_builder.py`, augmenting-path matching and `validator.py`; tests in `test_matching.py` | None |
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
-| 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, own-assignment, and post-draw recovery APIs are implemented | Phases 1-3 |
-| 5. Database and persistence | **In Progress: Events/Participants/Draws/Wishlists/Settings implemented** | DynamoDB adapters, staged draw publication, conditional private-data writes, Moto tests, and live AWS verification exist; DynamoDB Local and production hardening remain | Phase 4 contracts; validate DynamoDB Local |
-| 6. Authentication, security, notifications | **In Progress** | Existing Cognito pool/client supports managed email OTP. React OIDC code + PKCE and FastAPI access-token verification are integrated; backend SMS OTP endpoints remain. Full live browser E2E is pending. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
+| 4. Backend development | **In Progress** | Health, event/participant, My Events, invitation management/join, wishlist, preference/restriction, draw, reveal, own-assignment, and recovery APIs are implemented; address/privacy APIs remain | Phases 1-3 |
+| 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | DynamoDB user-membership index and invitation rows now use conditional writes; Moto coverage exists. Backfill old membership rows, DynamoDB Local, and production hardening remain | Phase 4 contracts; validate DynamoDB Local |
+| 6. Authentication, security, notifications | **In Progress** | Cognito verified `sub` scopes My Events and invitation ownership. Existing pool/client supports managed email OTP. React OIDC code + PKCE and FastAPI access-token verification are integrated; backend SMS OTP endpoints remain. Full live browser E2E is pending. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
 | 7. Frontend integration | **In Progress** | React/Vite event screens now use Cognito identity and authenticated API requests. Remaining: membership recovery after browser storage loss, polished auth states, and integration flow checks | Phase 4 contract; Phase 6 identity |
 | 8. Testing and deployment | **In Progress** for unit/API tests and frontend build; **Not Started** for full live E2E, security review, and deployment | Backend tests and frontend build cover local integration; no cloud deployment, monitoring, or production hardening | Phases 4-7 |
 
@@ -67,9 +67,10 @@ atomic version transition.
 
 ## Phase 4 — Backend development — In Progress
 
-**Evidence:** `backend/app/main.py` registers health, event, participant,
-wishlist, preference, restriction, draw, reveal, and assignment retrieval
-routes. Draw generation uses active participants and stored settings,
+**Evidence:** `backend/app/main.py` registers health, auth, event, membership,
+invitation, participant, wishlist, preference, restriction, draw, reveal, and
+assignment retrieval routes. Membership and invitation endpoints use verified
+Cognito `sub`. Draw generation uses active participants and stored settings,
 independently validates the assignment, and returns metadata only. Reveal
 validates the latest draw and active roster before transitioning event state;
 repeated reveal is idempotent. Assignment retrieval returns only the current
@@ -80,8 +81,9 @@ withdrawn participants, and returns safe change and notification-candidate IDs.
 Repeated post-draw requests replay stored metadata instead of making another
 draw. Protected routes require Cognito access tokens and use verified `sub`
 identity; health and phone-auth entry points are public. Email-management routes
-are protected. Event, participant, draw, wishlist, and settings repositories
-can use DynamoDB or their in-memory adapters.
+are protected. Event, participant, invitation, draw, wishlist, and settings
+repositories can use DynamoDB or their in-memory adapters. My Events uses a
+direct `USER#{sub}` query without a client identity selector.
 `backend/API_DESIGN.md` documents the contract and remaining limitations.
 
 **Remaining:** finish the live Cognito browser/API check and extend structured
@@ -89,11 +91,14 @@ error and integration coverage.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
-## Phase 5 - Database and persistence - In Progress: Events/Participants/Draws/Wishlists/Settings implemented
+## Phase 5 - Database and persistence - In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented
 
 **Evidence:** Event and Participant rows use `EVENT#{id}/META`,
-`MEMBER#{participant_id}`, `USER#{user_id}`, and
-`PARTICIPANT#{participant_id}/MEMBERSHIP`. Draw versions use
+`MEMBER#{participant_id}`, membership guard `USER#{sub}`,
+My Events index `USER#{sub}/EVENT#{event_id}`, and
+`PARTICIPANT#{participant_id}/MEMBERSHIP`. Invitation lookup uses
+`INVITE#{sha256_digest}/META` and event index `EVENT#{id}/INVITATION#{id}`.
+Draw versions use
 `EVENT#{id}/DRAW#{version:010d}`; assignment rows use
 `EVENT#{id}/DRAW#{version:010d}#GIVER#{participant_id}`; recovery retry metadata
 uses `EVENT#{id}/RECOVERY#{participant_id}`. Wishlists use
@@ -110,8 +115,9 @@ one, and writes safe retry metadata. Moto tests and live AWS verification in
 `ap-south-1` cover draw/recovery, wishlist/settings persistence, restart reads,
 and history; the verification script removes only its unique temporary rows.
 
-**Limitations:** the API is not deployed. Editable wishlist/settings persistence
-is implemented, while authentication remains development-only. Draw versions
+**Limitations:** the API is not deployed. Existing membership rows created
+before the user event index was added need a one-time backfill to appear in My
+Events. Editable wishlist/settings persistence is implemented. Draw versions
 also snapshot matching inputs for recovery. Staging cleanup is explicit, not scheduled; the table has no TTL
 configuration. The live verification script checks that wishlist, preference,
 and restriction records can be read after repository reinitialization, then
@@ -181,7 +187,7 @@ out of logs and screenshots.
 1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, wishlist, settings, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
 2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
 3. Complete the live SPA sign-in and `/api/v1/auth/me` verification, then validate the preserved phone OTP path separately.
-4. Resolve the product decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) before adding invitations, profile data, or privacy settings.
+4. Review invitation reuse, expiry, rate limiting, and the user-membership backfill in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md); resolve the remaining profile and privacy decisions before adding those features.
 5. Implement private profile/address storage and consent-aware retrieval in a separate milestone.
 
 ## Known technical limitations
