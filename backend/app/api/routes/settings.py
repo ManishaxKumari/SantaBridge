@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.dependencies import get_settings_service
+from app.repositories.settings_repository import SettingsRepositoryConflictError
 from app.schemas.settings import (
     PreferencesResponse,
     PreferencesUpdateRequest,
@@ -27,6 +28,8 @@ def _raise_http(exc: Exception) -> None:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if isinstance(exc, SettingsEventClosedError):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if isinstance(exc, SettingsRepositoryConflictError):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if isinstance(exc, InvalidParticipantReferenceError):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     raise exc
@@ -41,7 +44,7 @@ def set_preferences(
     try:
         return service.set_preferences(event_id, request)
     except (EventNotFoundError, SettingsAccessError, SettingsEventClosedError,
-            InvalidParticipantReferenceError) as exc:
+            InvalidParticipantReferenceError, SettingsRepositoryConflictError) as exc:
         _raise_http(exc)
 
 
@@ -66,7 +69,7 @@ def set_restrictions(
     try:
         return service.set_restrictions(event_id, request)
     except (EventNotFoundError, SettingsAccessError, SettingsEventClosedError,
-            InvalidParticipantReferenceError) as exc:
+            InvalidParticipantReferenceError, SettingsRepositoryConflictError) as exc:
         _raise_http(exc)
 
 

@@ -3,10 +3,10 @@
 This document defines the business HTTP contract. The current FastAPI app
 implements health, event, participant, wishlist, preference, restriction,
 draw-generation, reveal, own-assignment retrieval, and participant withdrawal/
-recovery endpoints. Events, Participants, Draws, Assignments, reveal state, and
-recovery idempotency metadata can use DynamoDB repositories. Wishlist and
-current preference/restriction repositories remain process-local; draw-time
-inputs are captured in the draw version for recovery. Verified authentication
+recovery endpoints. Events, Participants, Draws, Assignments, reveal state,
+recovery metadata, Wishlists, Preferences, and Restrictions can use DynamoDB
+repositories. Draw-time settings are also captured in the draw version for
+recovery. Verified authentication
 and notification delivery are not implemented. The `SantaBridgeCore` table is
 provisioned in `ap-south-1`; API hosting and other AWS integrations are not deployed.
 
@@ -15,10 +15,10 @@ provisioned in `ap-south-1`; API hosting and other AWS integrations are not depl
 The current backend contains the framework-independent `app/matching/`
 package and FastAPI routes for health, events, participants, wishlists,
 participant preferences/restrictions, draw generation/reveal, own-assignment
-retrieval, and participant withdrawal/recovery. Event, participant, and draw
-repositories are selectable between in-memory and DynamoDB implementations.
-Wishlist and current settings repositories remain process-local. Verified
-authentication and persistent wishlist/current settings are not implemented.
+retrieval, and participant withdrawal/recovery. Event, participant, draw,
+wishlist, and settings repositories are selectable between in-memory and
+DynamoDB implementations. Verified authentication and personal profile/address
+persistence are not implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -41,20 +41,21 @@ separate metadata. That full result is for trusted service code only; it must
 not be serialized directly into a participant-facing response.
 
 
-### Event, Participant, and Draw persistence configuration (implemented)
+### Event, Participant, Draw, Wishlist, and Settings persistence configuration (implemented)
 
 The existing Event and Participant API paths and Pydantic request/response
 shapes are unchanged. `STORAGE_BACKEND=memory` (default) selects the existing
 in-memory adapters. `STORAGE_BACKEND=dynamodb` selects DynamoDB adapters for
-Events, Participants, and Draws; they share `DYNAMODB_TABLE_NAME` (default
+Events, Participants, Draws, Wishlists, and Preferences/Restrictions; they share `DYNAMODB_TABLE_NAME` (default
 `SantaBridgeCore`) and use `AWS_REGION` (default `ap-south-1`) plus optional
 `DYNAMODB_ENDPOINT_URL`. Credentials use boto3's standard provider chain; no
 keys are embedded in code. Participant join writes the member row, duplicate
 membership guard, participant-ID lookup, and event active-count increment in
 one conditional transaction. Draw headers, assignment rows, version state,
-and recovery metadata also persist. Wishlist and current settings data do not
-survive a restart; hard restrictions and soft preferences used by a draw are
-captured in its version record so recovery retains those rules.
+recovery metadata, wishlists, preferences, and restrictions also persist.
+Wishlist and settings writes condition-check an open event and active membership.
+Hard restrictions and soft preferences used by a draw are captured in its
+version record so recovery retains those rules.
 
 ## 2. API conventions
 
@@ -888,7 +889,7 @@ count. Memory mode does not provide multi-process or restart guarantees.
 ## 6A. Proposed user identity, invitation, and sharing APIs (not implemented)
 
 The endpoints in this section are future contracts for the expanded gifting
-platform. They do not change the current in-memory API implementation. Current
+platform. They do not change the currently implemented API contracts. Current
 routes still use client-supplied development `user_id` values in some request
 bodies or query parameters; they are not secure authentication. The future
 service derives the user from a verified Cognito JWT `sub` and does not accept a

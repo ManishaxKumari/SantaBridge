@@ -2,10 +2,9 @@
 
 This document distinguishes the **implemented backend** from the **proposed
 complete gifting platform**. Events, Participants, draws, assignments, reveal
-state, and recovery idempotency records can use DynamoDB repositories, or
-Events/Participants/Draws can use in-memory adapters for tests/local development.
-Wishlists and current preferences/restrictions remain in memory. DynamoDB
-Local setup is documented, and the Core table is provisioned in AWS
+state, recovery idempotency records, wishlists, and settings can use DynamoDB
+repositories. All domains retain in-memory adapters for tests/local development.
+DynamoDB Local setup is documented, and the Core table is provisioned in AWS
 `ap-south-1`; the application itself is not deployed. Cognito, Lambda, API Gateway, EventBridge, Amplify,
 a frontend, user addresses, and event privacy/sharing features are not
 implemented.
@@ -24,15 +23,13 @@ flowchart TB
     FastAPI[FastAPI app]
     Routes[Health, event, participant, wishlist, settings, draw, assignment routes]
     Services[Event, participant, wishlist, settings, draw, withdrawal services]
-    EventPartRepo[In-memory or DynamoDB Event/Participant repositories]
-    OtherRepo[In-memory Wishlist/Settings repositories]
+    Repositories[In-memory or DynamoDB Event, Participant, Draw, Wishlist, and Settings repositories]
     DB[(Configured DynamoDB Core table or DynamoDB Local)]
     Match[Pure Python matching and recovery package]
     Tests[Pytest unit and API tests]
     Client --> FastAPI --> Routes --> Services
-    Services --> EventPartRepo
-    EventPartRepo --> DB
-    Services --> OtherRepo
+    Services --> Repositories
+    Repositories --> DB
     Services --> Match
     Tests --> Services
     Tests --> Match
@@ -70,12 +67,13 @@ and EventBridge do not share an atomic transaction.
 | In-memory repositories | Implemented | Events, participants, wishlists, settings, and draws have memory adapters for tests/local use. |
 | DynamoDB Event/Participant repositories | Implemented; selectable | Persist event and membership records in the configured Core table; conditional transactions protect duplicate joins and participant count/status changes and increment a roster revision used to reject stale draw publication. |
 | DynamoDB Draw repository | Implemented; selectable with `STORAGE_BACKEND=dynamodb` | Persists staged/versioned draws, per-giver assignment rows, reveal/superseded state, and withdrawal recovery metadata in the Core table. Staging and atomic pointer publication prevent partial versions from becoming current. |
-| Other repositories | In-memory only | Wishlists and current preferences/restrictions are process-local. Hard restrictions and soft preferences used by a draw are snapshotted in that immutable draw version for later recovery. |
+| DynamoDB Wishlist/Settings repositories | Implemented; selectable | Wishlists, preferences, and restrictions persist in Core-table event partitions. Wishlist read resolves membership by `user_id`; settings keys are participant- and event-scoped. Writes condition-check event-open and active-member state. |
+| Other repositories | In-memory only | User profiles, addresses, event privacy, invitations, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
 | Authentication | Not implemented | Development endpoints accept or resolve forgeable `user_id` values. No Cognito JWT validation exists. |
 | User/contact profile and saved addresses | Not implemented | No user registration, phone verification, email verification, or address repository/API exists. |
 | Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
-| AWS deployment | Not implemented | The Core DynamoDB table is provisioned in `ap-south-1`. Live AWS verification passed for event/member writes and draw stage/publish/read/reveal/recovery/history. The API is not deployed; Cognito, Lambda, API Gateway, EventBridge, Amplify, and production IAM hardening remain future work. |
+| AWS deployment | Not implemented | The Core DynamoDB table is provisioned in `ap-south-1`. Live AWS verification passed for event/member writes, wishlist and settings persistence, and draw stage/publish/read/reveal/recovery/history. Temporary records were removed by the verification script. The API is not deployed; Cognito, Lambda, API Gateway, EventBridge, Amplify, and production IAM hardening remain future work. |
 | Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
 ### Current routes and services

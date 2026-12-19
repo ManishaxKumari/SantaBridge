@@ -24,9 +24,9 @@ complete assignment map.
 
 ## Current implementation
 
-The backend is a local-development FastAPI application. Events and
-Participants can use either the in-memory adapters or a DynamoDB repository
-selected through environment configuration. These features are implemented:
+The backend is a local-development FastAPI application. Events, Participants,
+Draws, Wishlists, and Preferences/Restrictions can use in-memory or DynamoDB
+repositories selected through environment configuration. These features are implemented:
 
 - Event creation and retrieval.
 - Participant join, event roster listing, and withdrawal.
@@ -46,7 +46,7 @@ selected through environment configuration. These features are implemented:
 | Matching and recovery | Implemented | Python; Hungarian maximum-weight matching and independent validation |
 | HTTP API | Implemented for the features above | FastAPI and Pydantic |
 | Tests | Implemented | Pytest: matching, recovery, and API tests |
-| Storage | Partial persistence | Events, Participants, and Draws support in-memory or DynamoDB; wishlist and current settings remain process-local in-memory |
+| Storage | Partial persistence | Events, Participants, Draws, Wishlists, and Settings support in-memory or DynamoDB |
 | Authentication | Development-only identity | Client-supplied `user_id` is forgeable; not production authorization |
 | Notifications | Not implemented | Recovery returns candidate participant IDs only |
 | Frontend | Not present | React was discussed as a future option, not implemented |
@@ -63,7 +63,7 @@ new current draw.
 Client (no frontend implemented)
           | HTTP / JSON
           v
-FastAPI routes -> services -> in-memory repositories
+FastAPI routes -> services -> selected in-memory or DynamoDB repositories
                        |
                        v
               matching and recovery package
@@ -81,7 +81,7 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 | Backend | Python, FastAPI, Pydantic | Continue local-first development |
 | Matching | Python package, Hungarian weighted matching | Performance evaluation as scale requirements become known |
 | Frontend | None | React is a proposed option |
-| Database | DynamoDB adapters for Events/Participants/Draws; memory by default | DynamoDB Local supported; AWS DynamoDB can be configured. Wishlist and current settings repositories remain in-memory |
+| Database | DynamoDB adapters for Events/Participants/Draws/Wishlists/Settings; memory by default | DynamoDB Local supported; AWS DynamoDB can be configured |
 | Authentication | Temporary development `user_id` values | Cognito is a proposed option; identity must come from verified auth context |
 | Hosting / API | Local Uvicorn server | Amplify, API Gateway, and Lambda are proposed, not deployed |
 
@@ -128,7 +128,7 @@ uvicorn app.main:app --reload
 The health check is at `http://127.0.0.1:8000/health`; interactive Swagger UI
 is at `http://127.0.0.1:8000/docs`.
 
-### Use DynamoDB Local for Events, Participants, and Draws
+### Use DynamoDB Local
 
 Docker Compose runs DynamoDB Local on port `8001` (the API uses `8000`). From
 `backend/` in PowerShell:
@@ -167,13 +167,14 @@ uvicorn app.main:app --reload
 
 Replace `your-aws-profile-name` with a profile listed by `aws configure list-profiles`. The backend uses the AWS CLI profile credential chain; do not copy access keys
 into source code. Install requirements to include `botocore[crt]`, which supports
-the AWS CLI login credential provider. Live Event/Participant/Draw/recovery
-verification has passed. To repeat it and clean up temporary records, run
+the AWS CLI login credential provider. Live Event/Participant/Draw/recovery,
+Wishlist, and Preferences/Restrictions repository verification has passed. To
+repeat it and clean up temporary records, run
 `python scripts/verify_aws_dynamodb.py`.
 
-Events, Participants, and Draws use DynamoDB in this milestone. Current
-settings/preferences and wishlists remain in-memory. The complete test suite
-uses Moto and does not access an AWS account. Run it from `backend/`:
+Events, Participants, Draws, Wishlists, Preferences, and Restrictions use
+DynamoDB in this milestone. The complete test suite uses Moto and does not
+access an AWS account. Run it from `backend/`:
 
 ```powershell
 python -m pytest -q
@@ -185,12 +186,13 @@ mode uses the environment variables shown above. Participant endpoints currently
 client-supplied `user_id` values as a development convenience. Do not expose this setup as a shared or production service. With the default
 `memory` backend all data clears when the server restarts. With
 `STORAGE_BACKEND=dynamodb`, Events, Participants, draw versions, assignment
-rows, reveal state, and recovery metadata persist in the configured Core table.
+rows, reveal state, recovery metadata, wishlists, preferences, and restrictions persist in the configured Core table.
 Draw assignments are staged and completeness-checked before a conditional
 transaction publishes the new version. Recovery publication also atomically
-updates participant status and event count. Wishlist and current preferences /
-restrictions remain in memory; a draw stores the hard restrictions and soft
-preferences used at generation so later recovery retains those rules.
+updates participant status and event count. Wishlist and settings writes also
+check the event and participant state transactionally. A draw stores the hard
+restrictions and soft preferences used at generation so later recovery retains
+those rules.
 
 ## Documentation
 

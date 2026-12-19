@@ -23,9 +23,13 @@ from app.repositories.draw_repository import (
     StoredDraw,
     StoredWithdrawal,
 )
+from app.repositories.settings_repository import DynamoDBSettingsRepository
+from app.repositories.wishlist_repository import DynamoDBWishlistRepository
 from app.schemas.draws import RecoveryResponse
 from app.schemas.events import EventResponse
 from app.schemas.participants import ParticipantResponse
+from app.schemas.settings import PreferencesResponse, RestrictionsResponse
+from app.schemas.wishlists import GiftDiscoveryResponse, WishlistItemResponse, WishlistResponse
 
 
 def main() -> None:
@@ -104,6 +108,61 @@ def main() -> None:
                 ),
                 f"draw-verify-user-{suffix}-{index}",
             )
+        wishlists = DynamoDBWishlistRepository(table)
+        settings = DynamoDBSettingsRepository(table)
+        wishlist = WishlistResponse(
+            event_id=draw_event_id,
+            participant_id=draw_members[0],
+            submitted=True,
+            items=[WishlistItemResponse(
+                item_id=f"wli_verify_{suffix}",
+                product_name="Temporary verification item",
+                description="Temporary description",
+                estimated_price="123.45",
+                currency="INR",
+                amazon_search_url="https://www.amazon.in/s?k=temporary+verification+item",
+            )],
+            updated_at=now,
+            discovery=GiftDiscoveryResponse(
+                amazon_search_url="https://www.amazon.in/s?k=gift+ideas",
+                search_query="gift ideas",
+            ),
+        )
+        wishlists.save(wishlist, f"draw-verify-user-{suffix}-0")
+        preferences = PreferencesResponse(
+            event_id=draw_event_id,
+            participant_id=draw_members[0],
+            preferred_giver_ids=[draw_members[2]],
+            updated_at=now,
+        )
+        restrictions = RestrictionsResponse(
+            event_id=draw_event_id,
+            participant_id=draw_members[0],
+            forbidden_giver_ids=[],
+            forbidden_recipient_ids=[draw_members[2]],
+            updated_at=now,
+        )
+        second_restrictions = RestrictionsResponse(
+            event_id=draw_event_id,
+            participant_id=draw_members[1],
+            forbidden_giver_ids=[draw_members[2]],
+            forbidden_recipient_ids=[],
+            updated_at=now,
+        )
+        settings.save_preferences(preferences)
+        settings.save_restrictions(restrictions)
+        settings.save_restrictions(second_restrictions)
+        if DynamoDBWishlistRepository(table).get_for_user(
+            draw_event_id, f"draw-verify-user-{suffix}-0"
+        ) != wishlist:
+            raise RuntimeError("Wishlist did not survive repository reinitialization.")
+        settings_after_restart = DynamoDBSettingsRepository(table)
+        if settings_after_restart.get_preferences(draw_event_id, draw_members[0]) != preferences:
+            raise RuntimeError("Preferences did not survive repository reinitialization.")
+        if settings_after_restart.get_restrictions(draw_event_id, draw_members[0]) != restrictions:
+            raise RuntimeError("Restrictions did not survive repository reinitialization.")
+        if settings_after_restart.get_restrictions(draw_event_id, draw_members[1]) != second_restrictions:
+            raise RuntimeError("Second participant restrictions were not isolated.")
         initial_assignment = {
             draw_members[0]: draw_members[1],
             draw_members[1]: draw_members[2],
@@ -185,8 +244,8 @@ def main() -> None:
             raise RuntimeError("Recovery did not persist the active participant count.")
 
         print(
-            "AWS DynamoDB adapter verification passed: event and participant "
-            "persistence, staged draw publication, restart retrieval, reveal, "
+            "AWS DynamoDB adapter verification passed: event, participant, "
+            "wishlist, preference/restriction persistence, staged draw publication, restart retrieval, reveal, "
             "version history, competing recovery publication, and active counts."
         )
     finally:

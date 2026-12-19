@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.dependencies import get_wishlist_service
+from app.repositories.wishlist_repository import WishlistRepositoryConflictError
 from app.schemas.wishlists import WishlistResponse, WishlistSubmitRequest
 from app.services.event_service import EventNotFoundError
 from app.services.wishlist_service import (
@@ -30,6 +31,8 @@ def submit_wishlist(
     except WishlistEventClosedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WishlistDeadlinePassedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except WishlistRepositoryConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 

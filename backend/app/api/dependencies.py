@@ -13,8 +13,16 @@ from app.repositories.participant_repository import (
     InMemoryParticipantRepository,
     ParticipantRepository,
 )
-from app.repositories.wishlist_repository import InMemoryWishlistRepository, WishlistRepository
-from app.repositories.settings_repository import InMemorySettingsRepository, SettingsRepository
+from app.repositories.wishlist_repository import (
+    DynamoDBWishlistRepository,
+    InMemoryWishlistRepository,
+    WishlistRepository,
+)
+from app.repositories.settings_repository import (
+    DynamoDBSettingsRepository,
+    InMemorySettingsRepository,
+    SettingsRepository,
+)
 from app.repositories.draw_repository import (
     DrawRepository,
     DynamoDBDrawRepository,
@@ -39,15 +47,22 @@ def _build_event_and_participant_repositories() -> tuple[
     raise ValueError("STORAGE_BACKEND must be either 'memory' or 'dynamodb'.")
 
 
-_event_repository, _participant_repository = _build_event_and_participant_repositories()
-_wishlist_repository: WishlistRepository = InMemoryWishlistRepository()
-_settings_repository: SettingsRepository = InMemorySettingsRepository()
-if get_settings().storage_backend == "dynamodb":
-    _draw_table = create_dynamodb_resource(get_settings()).Table(
-        get_settings().dynamodb_table_name
+_settings = get_settings()
+if _settings.storage_backend == "dynamodb":
+    _dynamodb_table = create_dynamodb_resource(_settings).Table(
+        _settings.dynamodb_table_name
     )
-    _draw_repository: DrawRepository = DynamoDBDrawRepository(_draw_table)
+    _event_repository: EventRepository = DynamoDBEventRepository(_dynamodb_table)
+    _participant_repository: ParticipantRepository = DynamoDBParticipantRepository(
+        _dynamodb_table
+    )
+    _wishlist_repository: WishlistRepository = DynamoDBWishlistRepository(_dynamodb_table)
+    _settings_repository: SettingsRepository = DynamoDBSettingsRepository(_dynamodb_table)
+    _draw_repository: DrawRepository = DynamoDBDrawRepository(_dynamodb_table)
 else:
+    _event_repository, _participant_repository = _build_event_and_participant_repositories()
+    _wishlist_repository = InMemoryWishlistRepository()
+    _settings_repository = InMemorySettingsRepository()
     _draw_repository = InMemoryDrawRepository()
 
 
