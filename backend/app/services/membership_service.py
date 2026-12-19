@@ -9,6 +9,11 @@ from uuid import uuid4
 from app.repositories.event_repository import EventRepository
 from app.repositories.invitation_repository import InvitationRepository
 from app.repositories.participant_repository import ParticipantRepository
+from app.repositories.rate_limit_repository import (
+    InMemoryRateLimitRepository,
+    RateLimitExceededError,
+    RateLimitRepository,
+)
 from app.schemas.events import EventInvitePreview
 from app.schemas.invitations import MyEventMembership
 from app.schemas.participants import ParticipantJoinRequest, ParticipantResponse
@@ -34,13 +39,28 @@ class MembershipService:
         self._participants = participants
 
     def list_my_events(self, user_id: str) -> list[MyEventMembership]:
-        memberships = self._participants.list_by_user(user_id)
+        by_event: dict[str, dict[str, object]] = {}
+        for membership in self._participants.list_by_user(user_id):
+            event_id = str(membership["event_id"])
+            by_event[event_id] = {"membership": membership, "organizer": False}
+        for event in self._events.list_by_organizer(user_id):
+            by_event.setdefault(event.event_id, {"membership": None, "organizer": True})
+            if by_event[event.event_id]["membership"] is not None:
+                by_event[event.event_id]["organizer"] = True
+
         result: list[MyEventMembership] = []
-        for membership in memberships:
-            event = self._events.get(str(membership["event_id"]))
+        for event_id, ownership in by_event.items():
+            event = self._events.get(event_id)
             if event is None:
-                # A dangling membership is not exposed as a successful event.
+                # Ignore dangling indexes instead of exposing partial records.
                 continue
+            membership = ownership["membership"]
+            is_organizer = bool(ownership["organizer"])
+            role = (
+                "organizer_and_member" if is_organizer and membership is not None
+                else "organizer" if is_organizer
+                else "member"
+            )
             result.append(MyEventMembership(
                 event_id=event.event_id,
                 name=event.name,
@@ -50,12 +70,13 @@ class MembershipService:
                 join_deadline=event.join_deadline,
                 wishlist_deadline=event.wishlist_deadline,
                 active_participant_count=event.active_participant_count or 0,
-                participant_id=str(membership["participant_id"]),
-                participant_status=str(membership["status"]),
-                display_name=str(membership["display_name"]),
-                joined_at=membership["joined_at"],
+                role=role,
+                participant_id=(str(membership["participant_id"]) if membership else None),
+                participant_status=(str(membership["status"]) if membership else None),
+                display_name=(str(membership["display_name"]) if membership else None),
+                joined_at=(membership["joined_at"] if membership else None),
             ))
-        return result
+        return sorted(result, key=lambda item: item.join_deadline, reverse=True)
 
 
 class InvitationService:
@@ -64,11 +85,22 @@ class InvitationService:
         events: EventRepository,
         participants: ParticipantRepository,
         invitations: InvitationRepository,
+        rate_limits: RateLimitRepository | None = None,
     ) -> None:
         self._events = events
         self._participants = participants
         self._invitations = invitations
+        self._rate_limits = rate_limits or InMemoryRateLimitRepository()
         self._participant_service = ParticipantService(events, participants)
+
+    def _rate_limit(
+        self, action: str, user_id: str, *, limit: int, window_seconds: int
+    ) -> None:
+        self._rate_limits.consume(
+            f"invitation:{action}:{user_id}",
+            limit=limit,
+            window_seconds=window_seconds,
+        )
 
     @staticmethod
     def digest(code: str) -> str:
@@ -80,6 +112,7 @@ class InvitationService:
             raise EventNotFoundError(event_id)
         if event.organizer_id != user_id:
             raise InvitationAuthorizationError
+        self._rate_limit("create", user_id, limit=5, window_seconds=3600)
         if event.status != "open":
             raise ParticipantConflictError("Invitations can only be created for open events.")
 
@@ -108,7 +141,8 @@ class InvitationService:
             "expires_at": expires_at,
         }
 
-    def resolve(self, code: str) -> EventInvitePreview:
+    def resolve(self, code: str, user_id: str = "local-service") -> EventInvitePreview:
+        self._rate_limit("resolve", user_id, limit=30, window_seconds=60)
         record = self._usable_record(code)
         event = self._events.get(str(record["event_id"]))
         if event is None or event.status != "open" or datetime.now(timezone.utc) > event.join_deadline:
@@ -130,6 +164,7 @@ class InvitationService:
         *,
         expected_event_id: str | None = None,
     ) -> ParticipantResponse:
+        self._rate_limit("join", user_id, limit=10, window_seconds=60)
         record = self._usable_record(code)
         event_id = str(record["event_id"])
         if expected_event_id is not None and event_id != expected_event_id:
@@ -159,6 +194,7 @@ class InvitationService:
             raise EventNotFoundError(event_id)
         if event.organizer_id != user_id:
             raise InvitationAuthorizationError
+        self._rate_limit("revoke", user_id, limit=10, window_seconds=3600)
         return self._invitations.revoke(event_id, invitation_id)
 
     def _usable_record(self, code: str) -> dict[str, object]:

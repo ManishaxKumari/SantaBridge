@@ -33,6 +33,11 @@ from app.repositories.invitation_repository import (
     InMemoryInvitationRepository,
     InvitationRepository,
 )
+from app.repositories.rate_limit_repository import (
+    DynamoDBRateLimitRepository,
+    InMemoryRateLimitRepository,
+    RateLimitRepository,
+)
 from app.services.event_service import EventService
 from app.services.participant_service import ParticipantService
 from app.services.wishlist_service import WishlistService
@@ -70,12 +75,14 @@ if _settings.storage_backend == "dynamodb":
     _settings_repository: SettingsRepository = DynamoDBSettingsRepository(_dynamodb_table)
     _draw_repository: DrawRepository = DynamoDBDrawRepository(_dynamodb_table)
     _invitation_repository: InvitationRepository = DynamoDBInvitationRepository(_dynamodb_table)
+    _rate_limit_repository: RateLimitRepository = DynamoDBRateLimitRepository(_dynamodb_table)
 else:
     _event_repository, _participant_repository = _build_event_and_participant_repositories()
     _wishlist_repository = InMemoryWishlistRepository()
     _settings_repository = InMemorySettingsRepository()
     _draw_repository = InMemoryDrawRepository()
     _invitation_repository = InMemoryInvitationRepository()
+    _rate_limit_repository = InMemoryRateLimitRepository()
 
 
 def get_event_repository() -> EventRepository:
@@ -102,6 +109,10 @@ def get_invitation_repository() -> InvitationRepository:
     return _invitation_repository
 
 
+def get_rate_limit_repository() -> RateLimitRepository:
+    return _rate_limit_repository
+
+
 def get_event_service(repository: EventRepository = Depends(get_event_repository)) -> EventService:
     return EventService(repository)
 
@@ -124,8 +135,11 @@ def get_invitation_service(
     event_repository: EventRepository = Depends(get_event_repository),
     participant_repository: ParticipantRepository = Depends(get_participant_repository),
     invitation_repository: InvitationRepository = Depends(get_invitation_repository),
+    rate_limit_repository: RateLimitRepository = Depends(get_rate_limit_repository),
 ) -> InvitationService:
-    return InvitationService(event_repository, participant_repository, invitation_repository)
+    return InvitationService(
+        event_repository, participant_repository, invitation_repository, rate_limit_repository
+    )
 
 
 def get_wishlist_service(

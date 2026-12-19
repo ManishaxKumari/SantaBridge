@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_current_user_id, get_invitation_service
+from app.repositories.rate_limit_repository import RateLimitExceededError
 from app.schemas.invitations import (
     InvitationCodeRequest,
     InvitationCreateRequest,
@@ -40,6 +41,12 @@ def create_invitation(
         raise HTTPException(status_code=403, detail="Only the event organizer can manage invitations.") from exc
     except ParticipantConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "invitation_rate_limited", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
 
 
 @router.delete(
@@ -60,6 +67,12 @@ def revoke_invitation(
         raise HTTPException(status_code=404, detail="Event not found.") from exc
     except InvitationAuthorizationError as exc:
         raise HTTPException(status_code=403, detail="Only the event organizer can manage invitations.") from exc
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "invitation_rate_limited", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
 
 
 @router.post("/invitations/resolve", response_model=InvitationPreviewResponse)
@@ -69,8 +82,14 @@ def resolve_invitation(
     _user_id: str = Depends(get_current_user_id),
 ) -> InvitationPreviewResponse:
     try:
-        return service.resolve(request.code)
+        return service.resolve(request.code, _user_id)
     except InvitationNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Invitation is invalid or expired.") from exc
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "invitation_rate_limited", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
 
 

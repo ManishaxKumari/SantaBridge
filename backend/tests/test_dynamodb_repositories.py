@@ -18,7 +18,9 @@ from app.repositories.participant_repository import (
     ParticipantRepositoryConflictError,
 )
 from app.repositories.invitation_repository import DynamoDBInvitationRepository
+from app.repositories.rate_limit_repository import DynamoDBRateLimitRepository, RateLimitExceededError
 from conftest import create_test_invitation
+from scripts.backfill_user_event_indexes import backfill
 from app.schemas.events import EventResponse
 from app.schemas.participants import ParticipantResponse
 
@@ -75,6 +77,13 @@ def test_event_create_retrieval_and_new_repository_instance(dynamodb_repositorie
     second = DynamoDBEventRepository(dynamodb_repositories)
     assert second.get(event.event_id) == event
     assert second.get("evt_missing") is None
+
+
+def test_event_repository_lists_organizer_owned_events(dynamodb_repositories):
+    events = DynamoDBEventRepository(dynamodb_repositories)
+    events.add(make_event("evt_owned"))
+    assert [item.event_id for item in DynamoDBEventRepository(dynamodb_repositories).list_by_organizer("organizer-1")] == ["evt_owned"]
+    assert DynamoDBEventRepository(dynamodb_repositories).list_by_organizer("someone-else") == []
 
 
 def test_event_status_and_version_transitions_are_conditional(dynamodb_repositories):
@@ -252,6 +261,43 @@ def test_revoked_invitation_cannot_commit_membership_or_increment_count(dynamodb
     assert participants.list_by_event("evt_test") == []
     assert participants.list_by_user("user-1") == []
     assert events.get("evt_test").active_participant_count == 0
+
+
+def test_dynamodb_invitation_rate_limit_is_atomic_and_windowed(dynamodb_repositories):
+    limiter = DynamoDBRateLimitRepository(dynamodb_repositories)
+    for _ in range(3):
+        limiter.consume("invitation:resolve:subject", limit=3, window_seconds=60, now_epoch=120)
+    with pytest.raises(RateLimitExceededError):
+        limiter.consume("invitation:resolve:subject", limit=3, window_seconds=60, now_epoch=121)
+    limiter.consume("invitation:resolve:subject", limit=3, window_seconds=60, now_epoch=180)
+
+
+def test_backfill_is_dry_run_then_idempotently_adds_old_indexes(dynamodb_repositories):
+    now = datetime.now(timezone.utc)
+    DynamoDBEventRepository(dynamodb_repositories).add(make_event("evt_legacy"))
+    # Simulate an event written before organizer indexes were added.
+    dynamodb_repositories.delete_item(Key={"PK": "USER#organizer-1", "SK": "OWNED#evt_legacy"})
+    # Simulate an old membership with no USER#.../EVENT#... companion row.
+    dynamodb_repositories.put_item(Item={
+        "PK": "EVENT#evt_legacy", "SK": "MEMBER#par_legacy",
+        "entity_type": "PARTICIPANT", "event_id": "evt_legacy",
+        "participant_id": "par_legacy", "user_id": "legacy-user",
+        "display_name": "Legacy", "status": "active", "joined_at": now.isoformat(),
+    })
+
+    dry_run = backfill(dynamodb_repositories, apply=False)
+    assert dry_run["missing"] == 2
+    assert dry_run["created"] == 0
+    assert dynamodb_repositories.get_item(
+        Key={"PK": "USER#legacy-user", "SK": "EVENT#evt_legacy"}
+    ).get("Item") is None
+
+    applied = backfill(dynamodb_repositories, apply=True)
+    assert applied["created"] == 2
+    assert DynamoDBParticipantRepository(dynamodb_repositories).list_by_user("legacy-user")[0]["participant_id"] == "par_legacy"
+    assert DynamoDBEventRepository(dynamodb_repositories).list_by_organizer("organizer-1")[0].event_id == "evt_legacy"
+    rerun = backfill(dynamodb_repositories, apply=True)
+    assert rerun["missing"] == 0
 
 
 def test_missing_participant_and_join_without_event(dynamodb_repositories):

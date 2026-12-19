@@ -102,9 +102,10 @@ separate tables. Retention is a proposal that needs product and legal review.
 | User address / Private | `USER#{user_id}` / `ADDRESS#{address_id}` | User-owned label (`Home`, `Work/Hostel`, custom), recipient name if needed, normalized address fields, country/postal code, encrypted address payload, timestamps. Address is not copied into event rows. | User can edit/delete. A referenced address cannot be deleted silently if active consent depends on it: revoke consent first or require a replacement. Retention/deletion policy needs jurisdictional review. |
 | Event / Core | `EVENT#{event_id}` / `META` | Organizer `user_id`, name, budget amount/currency, join/wishlist deadlines, `join_deadline_epoch` for conditional join checks, `status`, `draw_version`, active participant count, participant roster revision, optional capacity, creation/update timestamps, and `schema_version`. | Organizer close/delete policy unresolved. Keep metadata while active; delete/anonymize under approved retention policy. |
 | Event invitation / Core | **Implemented:** lookup `INVITE#{sha256_digest}` / `META`; event index `EVENT#{event_id}` / `INVITATION#{invitation_id}` | Store invitation ID, event ID, digest, creator, expiry epoch/time, revoked state, and timestamps. Raw high-entropy code is returned once and never stored. Codes can be reused until expiry/revocation; use-count caps are not implemented. | Expiry is checked at use time; TTL cleanup is not configured. Retention/cleanup policy remains open. |
+| Invitation rate limit / Core | **Implemented:** `RATE#INVITATION#{sha256(subject_and_action)}` / `COUNTER` | Atomic fixed-window `window_start_epoch` and `request_count`; one row per verified subject and action. Conditional updates enforce limits without scans. | Old window rows are overwritten on the next request; no TTL is required. Per-IP limiting and abuse monitoring remain future work. |
 | Participant / Core | `EVENT#{event_id}` / `MEMBER#{participant_id}` | Internal participant ID, `user_id`, display name, active/withdrawn status, `joined_at`, `updated_at`, and `withdrawn_at` when withdrawn. Event member rows are queried directly and strongly consistently. | Preserve minimal historical membership for draws/audit, then anonymize/delete by retention policy. Companion guard and ID lookup rows support repository methods. |
 | Membership uniqueness guard / Core | `EVENT#{event_id}` / `USER#{user_id}` | Participant ID and creation time. Written in the same transaction as membership. Prevents one user joining the same event twice with a strongly consistent direct key. | Delete only when membership is fully removed and no event history requires the identity link. |
-| User membership index / Core | **Implemented:** `USER#{cognito_sub}` / `EVENT#{event_id}` | One per-user event row with participant/event IDs, display name, status, and join timestamp. Written atomically with membership; queried directly by `GET /api/v1/events/me`, with no scan. It contains no wishlist, settings, assignment, phone, or address fields. | Update status atomically on withdrawal. Backfill existing memberships created before this index was introduced. |
+| User event indexes / Core | **Implemented:** `USER#{cognito_sub}` / `EVENT#{event_id}` for membership; `USER#{cognito_sub}` / `OWNED#{event_id}` for organizer ownership | Membership row has participant/event IDs, display name, status, and join time; owned row has event ID and creation time. Membership is written with the participant transaction; owner index is written transactionally with event creation. My Events merges both, returning a single item when organizer is also a member. | Membership status updates transactionally on withdrawal. Idempotent `backend/scripts/backfill_user_event_indexes.py` scans legacy Core rows and conditionally inserts only missing indexes; dry-run is default. |
 | Participant ID lookup / Core | `PARTICIPANT#{participant_id}` / `MEMBERSHIP` | Event ID and user ID mapping. Written transactionally with the member and uniqueness guard; lets the current `set_status(participant_id, ...)` interface find its event row without a scan/GSI. | Delete with its membership only when no retained event history requires the identity link. |
 | Event privacy settings / Core | `EVENT#{event_id}` / `PRIVACY#{participant_id}` | Independent booleans `phone_visible_to_members` and `share_delivery_address`; optional `selected_address_id`; consent revision, changed time, participant ID. Defaults are both false. Only active member can update own row. | Retain consent history in audit with minimal fields; current setting can be deleted/anonymized with membership under retention policy. |
 | Wishlist / Core | `EVENT#{event_id}` / `WISHLIST#{participant_id}` | **Implemented:** one bounded item per participant with `user_id`, submitted flag, item list (product name, optional description, user-estimated price, event currency, Amazon search URL), general discovery query/link, and update time. Repository writes condition-check open event and active matching membership; reads resolve `USER#{user_id}` and directly fetch only that member's row. No external Amazon data. | Private; delete/anonymize after event retention period. Schema limits 50 items and field sizes, but no explicit byte-size preflight is implemented; stay below DynamoDB's 400 KB item limit. |
@@ -138,9 +139,9 @@ separate tables. Retention is a proposal that needs product and legal review.
 | Resolve Cognito caller to internal user | Private `COGNITO#{sub}` / `USER` | Only auth/service role; strongly consistent base-table read. Missing/disabled mapping denies access. |
 | Read/update own profile | Private `USER#{user_id}` / `PROFILE` | Verified Cognito subject must map to that exact user; no arbitrary user ID selector. |
 | List/read/create/update/delete own saved addresses | Private `USER#{user_id}` with `ADDRESS#...` | Owner only. For delivery, address must also be consented for the event and selected as current. Strongly consistent direct read for authorization. |
-| Create/revoke invitation | Core `INVITE#{digest}` / `META` plus `EVENT#{id}` / `INVITATION#{id}` | Organizer only. Create writes both rows in a transaction; revoke conditionally updates both. Raw code is returned once. |
-| Resolve invitation code | Direct Core `INVITE#{digest}` / `META` read | Authenticated caller; validate expiry, revocation, and joinable event state. Invalid states share a non-enumerating response. Rate limiting is not implemented. |
-| List my memberships | Query `USER#{sub}` partition, `EVENT#` sort-key prefix; then direct event gets | Authenticated Cognito `sub`; returns only caller memberships, no scan. Existing memberships without the new index need a one-time backfill. |
+| Create/revoke invitation | Core `INVITE#{digest}` / `META` plus `EVENT#{id}` / `INVITATION#{id}` | Organizer only. Create writes both rows in a transaction; revoke conditionally updates both. Raw code is returned once. Authenticated-subject limits: 5 creates/hour and 10 revocations/hour. |
+| Resolve invitation code | Direct Core `INVITE#{digest}` / `META` read | Authenticated caller; validate expiry, revocation, and joinable event state. Invalid states share a non-enumerating response. Limit: 30 attempts/minute per subject. |
+| List my events | Query `USER#{sub}` partition for `EVENT#` and `OWNED#` prefixes; direct event reads | Authenticated Cognito `sub`; merges participant and organizer roles with no scan. Legacy indexes require one-time conditional backfill. |
 | Join event / prevent duplicate membership | Implemented transaction: event `META`; `MEMBER#{participant_id}`; `USER#{sub}` uniqueness guard; `PARTICIPANT#{participant_id}` / `MEMBERSHIP`; `USER#{sub}` / `EVENT#{event_id}` index; invitation condition check | Authenticated Cognito `sub` plus valid invite. Conditional transaction verifies event open/deadline, invite not revoked/not expired/same event, and unique membership; atomically adds member/guard/lookup/user-index rows and increments event count. No capacity field currently exists. |
 | List event members | Query `EVENT#{id}` with `MEMBER#` prefix | Caller must be an active event member or organizer. Return public roster fields only; do not return user IDs, phone, address, preferences, wishlist, or assignments. Phone stays hidden from this response even with consent. |
 | Read a member profile / shared phone | Direct target `MEMBER` + target `PRIVACY` + Private user profile | Caller must be an active member of the same event; target must be active; target's verified phone must exist and event phone consent must be true. Organizer has no bypass; if organizer is an active member, same peer rule applies. Use a transactionally consistent read or recheck before response. |
@@ -192,7 +193,8 @@ before returning sensitive data.
   analytics, or notifications.
 - Accept the code in a POST body, not a URL path/query that may enter browser,
   proxy, and access logs. Redact request bodies from logs.
-- Add expiry, revocation, optional use limits, rate limits, and abuse monitoring.
+- Expiry, revocation, and per-subject fixed-window rate limits are implemented.
+  Optional use limits, per-IP limits, and abuse monitoring remain future work.
   A code grants permission to request joining, not identity or membership by
   itself; Cognito identity and event capacity/state are still checked.
 - Bind join to a transaction that condition-checks invite validity, event open
@@ -333,7 +335,26 @@ membership and audit references where legally allowed.
 
 ## 9. Migration from current in-memory repositories
 
-Events, Participants, Invitations, Draws, Wishlists, Preferences, and Restrictions have DynamoDB adapters; later steps migrate identity/privacy data and implement the remaining user/address entities. New membership writes include a `USER#{sub}` event index for the My Events query. Existing membership rows need the documented one-time backfill before they appear in that query.
+Events, Participants, Invitations, Draws, Wishlists, Preferences, and Restrictions have DynamoDB adapters; later steps migrate identity/privacy data and implement the remaining user/address entities. New membership writes include a `USER#{sub}` event index for My Events, and event creation writes an organizer-owned index. `backend/scripts/backfill_user_event_indexes.py` supports a read-only preview by default and conditional, idempotent index creation with `--apply`. The backfill has not been run against AWS in this milestone because AWS credentials were unavailable in the execution environment; existing legacy records may therefore still be missing these indexes.
+
+Run the migration from `backend/` after authenticating with the AWS CLI and
+confirming the intended account and `ap-south-1` region:
+
+```powershell
+$env:AWS_PROFILE = "AnirbanBanerjee"
+$env:AWS_REGION = "ap-south-1"
+$env:DYNAMODB_TABLE_NAME = "SantaBridgeCore"
+python scripts/backfill_user_event_indexes.py       # read-only preview
+python scripts/backfill_user_event_indexes.py --apply # add missing rows only
+python scripts/backfill_user_event_indexes.py       # confirm missing=0
+```
+
+The AWS smoke script `scripts/verify_aws_dynamodb.py` creates uniquely named
+temporary event, membership, invitation, and rate-limit rows, verifies
+repository reinitialization and revocation/limit behavior, then deletes only
+the keys it created. It was extended for this milestone, but could not be run
+in the current execution environment because no AWS CLI profile or credentials
+were available there.
 
 1. **Freeze repository interfaces:** keep service operations expressed through
    repository protocols, not boto3 calls. Add contracts for user identity,

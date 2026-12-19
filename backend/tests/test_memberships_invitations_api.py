@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import (
@@ -8,11 +9,13 @@ from app.api.dependencies import (
     get_event_repository,
     get_invitation_repository,
     get_participant_repository,
+    get_rate_limit_repository,
 )
 from app.main import app
 from app.repositories.event_repository import InMemoryEventRepository
 from app.repositories.invitation_repository import InMemoryInvitationRepository
 from app.repositories.participant_repository import InMemoryParticipantRepository
+from app.repositories.rate_limit_repository import InMemoryRateLimitRepository
 
 
 def event_payload():
@@ -23,6 +26,21 @@ def event_payload():
         "join_deadline": (now + timedelta(days=3)).isoformat(),
         "wishlist_deadline": (now + timedelta(days=4)).isoformat(),
     }
+
+
+@pytest.fixture
+def client():
+    events = InMemoryEventRepository()
+    participants = InMemoryParticipantRepository()
+    invitations = InMemoryInvitationRepository()
+    rate_limits = InMemoryRateLimitRepository()
+    app.dependency_overrides[get_event_repository] = lambda: events
+    app.dependency_overrides[get_participant_repository] = lambda: participants
+    app.dependency_overrides[get_invitation_repository] = lambda: invitations
+    app.dependency_overrides[get_rate_limit_repository] = lambda: rate_limits
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
 
 
 def test_membership_invitation_api_flow_and_organizer_authorization():
@@ -74,10 +92,23 @@ def test_membership_invitation_api_flow_and_organizer_authorization():
             assert own_events.json()["items"][0]["event_id"] == event["event_id"]
             assert own_events.json()["items"][0]["participant_id"] == joined.json()["participant_id"]
 
-            # A client-supplied user_id never chooses whose memberships are returned.
+            # Organizer-owned events are present even if the organizer has not joined.
             current["sub"] = "organizer-sub"
             other_events = client.get("/api/v1/events/me?user_id=organizer-sub")
-            assert other_events.json()["items"] == []
+            assert len(other_events.json()["items"]) == 1
+            assert other_events.json()["items"][0]["role"] == "organizer"
+            assert other_events.json()["items"][0]["participant_id"] is None
+
+            # The same event is represented once if its organizer also joins.
+            own_join = client.post(
+                f"/api/v1/events/{event['event_id']}/join",
+                json={"code": invite["code"], "display_name": "Organizer"},
+            )
+            assert own_join.status_code == 201
+            merged = client.get("/api/v1/events/me").json()["items"]
+            assert len(merged) == 1
+            assert merged[0]["role"] == "organizer_and_member"
+            assert merged[0]["participant_id"] == own_join.json()["participant_id"]
 
             current["sub"] = "organizer-sub"
             revoked = client.delete(
@@ -120,3 +151,14 @@ def test_expired_invitation_is_rejected():
     import pytest
     with pytest.raises(InvitationNotFoundError):
         service.resolve(code)
+
+
+def test_invitation_creation_is_rate_limited(client):
+    event = client.post("/api/v1/events", json=event_payload()).json()
+    url = f"/api/v1/events/{event['event_id']}/invitations"
+    for _ in range(5):
+        assert client.post(url, json={"expires_in_hours": 24}).status_code == 201
+    limited = client.post(url, json={"expires_in_hours": 24})
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) > 0
+    assert limited.json()["detail"]["code"] == "invitation_rate_limited"

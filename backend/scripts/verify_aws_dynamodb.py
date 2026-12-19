@@ -7,8 +7,10 @@ Test records use random IDs and are removed in a finally block. Run from
 
 import os
 import sys
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,7 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import boto3
 
 from app.repositories.event_repository import DynamoDBEventRepository
+from app.repositories.invitation_repository import DynamoDBInvitationRepository
 from app.repositories.participant_repository import DynamoDBParticipantRepository
+from app.repositories.rate_limit_repository import (
+    DynamoDBRateLimitRepository,
+    RateLimitExceededError,
+)
 from app.repositories.draw_repository import (
     DynamoDBDrawRepository,
     StoredDraw,
@@ -30,6 +37,7 @@ from app.schemas.events import EventResponse
 from app.schemas.participants import ParticipantResponse
 from app.schemas.settings import PreferencesResponse, RestrictionsResponse
 from app.schemas.wishlists import GiftDiscoveryResponse, WishlistItemResponse, WishlistResponse
+from app.services.membership_service import InvitationService
 
 
 def main() -> None:
@@ -45,11 +53,17 @@ def main() -> None:
     draw_event_id = f"evt_draw_verify_{suffix}"
     participant_id = f"par_verify_{suffix}"
     user_id = f"verify-user-{suffix}"
+    organizer_id = f"verify-organizer-{suffix}"
+    invite_code = f"temporary-{uuid4().hex}-{uuid4().hex}"
+    invite_digest = InvitationService.digest(invite_code)
+    invitation_id = f"inv_verify_{suffix}"
+    rate_scope = f"verification:{suffix}"
+    rate_digest = sha256(rate_scope.encode("utf-8")).hexdigest()
     now = datetime.now(timezone.utc)
     event = EventResponse(
         event_id=event_id,
         name="Temporary DynamoDB adapter verification",
-        organizer_id="verification-script",
+        organizer_id=organizer_id,
         budget={"amount": "1.00", "currency": "INR"},
         join_deadline=now + timedelta(days=1),
         wishlist_deadline=now + timedelta(days=2),
@@ -71,6 +85,8 @@ def main() -> None:
         events.add(event)
         if DynamoDBEventRepository(table).get(event_id) is None:
             raise RuntimeError("Event was not readable after writing it.")
+        if len(DynamoDBEventRepository(table).list_by_organizer(organizer_id)) != 1:
+            raise RuntimeError("Organizer event index was not readable.")
 
         participants.add(participant, user_id)
         if DynamoDBParticipantRepository(table).get_by_user(event_id, user_id) != participant:
@@ -79,6 +95,38 @@ def main() -> None:
             raise RuntimeError("Participant roster did not contain the new member.")
         if events.get(event_id).active_participant_count != 1:
             raise RuntimeError("Active participant count was not incremented.")
+        if len(DynamoDBParticipantRepository(table).list_by_user(user_id)) != 1:
+            raise RuntimeError("User membership index was not readable.")
+
+        invitations = DynamoDBInvitationRepository(table)
+        invitation = {
+            "invitation_id": invitation_id,
+            "event_id": event_id,
+            "code_digest": invite_digest,
+            "created_by": organizer_id,
+            "created_at": now.isoformat(),
+            "expires_at": (now + timedelta(hours=1)).isoformat(),
+            "expires_at_epoch": Decimal(str((now + timedelta(hours=1)).timestamp())),
+            "revoked": False,
+        }
+        invitations.create(invitation)
+        if DynamoDBInvitationRepository(table).get_by_digest(invite_digest) is None:
+            raise RuntimeError("Invitation did not survive repository reinitialization.")
+        if not DynamoDBInvitationRepository(table).revoke(event_id, invitation_id):
+            raise RuntimeError("Invitation revocation was not persisted.")
+        if not DynamoDBInvitationRepository(table).get_by_digest(invite_digest).get("revoked"):
+            raise RuntimeError("Revoked invitation remained usable in storage.")
+
+        rate_limits = DynamoDBRateLimitRepository(table)
+        rate_limits.consume(rate_scope, limit=1, window_seconds=3600)
+        try:
+            DynamoDBRateLimitRepository(table).consume(
+                rate_scope, limit=1, window_seconds=3600
+            )
+        except RateLimitExceededError:
+            pass
+        else:
+            raise RuntimeError("DynamoDB invitation rate limit did not reject excess use.")
 
         updated = DynamoDBParticipantRepository(table).set_status(
             participant_id, "withdrawn"
@@ -244,7 +292,8 @@ def main() -> None:
             raise RuntimeError("Recovery did not persist the active participant count.")
 
         print(
-            "AWS DynamoDB adapter verification passed: event, participant, "
+            "AWS DynamoDB adapter verification passed: event, organizer/member indexes, "
+            "invitation create/revoke, persistent rate limit, participant, "
             "wishlist, preference/restriction persistence, staged draw publication, restart retrieval, reveal, "
             "version history, competing recovery publication, and active counts."
         )
@@ -272,8 +321,23 @@ def main() -> None:
             table.delete_item(
                 Key={"PK": f"PARTICIPANT#{draw_member_id}", "SK": "MEMBERSHIP"}
             )
+        for index, draw_member_id in enumerate(locals().get("draw_members", [])):
+            table.delete_item(Key={
+                "PK": f"USER#draw-verify-user-{suffix}-{index}",
+                "SK": f"EVENT#{draw_event_id}",
+            })
         table.delete_item(
             Key={"PK": f"PARTICIPANT#{participant_id}", "SK": "MEMBERSHIP"}
+        )
+        for user_index_key in (
+            {"PK": f"USER#{organizer_id}", "SK": f"OWNED#{event_id}"},
+            {"PK": f"USER#{organizer_id}", "SK": f"OWNED#{draw_event_id}"},
+            {"PK": f"USER#{user_id}", "SK": f"EVENT#{event_id}"},
+        ):
+            table.delete_item(Key=user_index_key)
+        table.delete_item(Key={"PK": f"INVITE#{invite_digest}", "SK": "META"})
+        table.delete_item(
+            Key={"PK": f"RATE#INVITATION#{rate_digest}", "SK": "COUNTER"}
         )
 
 

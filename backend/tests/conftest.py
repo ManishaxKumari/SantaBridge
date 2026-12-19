@@ -7,8 +7,9 @@ Bearer-token dependency. This fixture only preserves the pre-auth test setup.
 import pytest
 from fastapi import Request
 
-from app.api.dependencies import get_current_user_id
+from app.api.dependencies import get_current_user_id, get_rate_limit_repository
 from app.main import app
+from app.repositories.rate_limit_repository import InMemoryRateLimitRepository
 
 
 def create_test_invitation(client, event_id: str, organizer_id: str = "local-organizer") -> str:
@@ -45,5 +46,6 @@ def legacy_test_identity():
         return query_user_id or "local-organizer"
 
     app.dependency_overrides[get_current_user_id] = identity_from_test_request
+    app.dependency_overrides[get_rate_limit_repository] = lambda: InMemoryRateLimitRepository()
     yield
     app.dependency_overrides.clear()

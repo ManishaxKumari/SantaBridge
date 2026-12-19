@@ -74,7 +74,8 @@ and EventBridge do not share an atomic transaction.
 | DynamoDB Draw repository | Implemented; selectable with `STORAGE_BACKEND=dynamodb` | Persists staged/versioned draws, per-giver assignment rows, reveal/superseded state, and withdrawal recovery metadata in the Core table. Staging and atomic pointer publication prevent partial versions from becoming current. |
 | DynamoDB Wishlist/Settings repositories | Implemented; selectable | Wishlists, preferences, and restrictions persist in Core-table event partitions. Wishlist read resolves membership by `user_id`; settings keys are participant- and event-scoped. Writes condition-check event-open and active-member state. |
 | DynamoDB Invitation repository | Implemented; selectable | Stores only a SHA-256 digest, expiration and revocation metadata in `SantaBridgeCore`; organizer event index supports revocation without scans. |
-| User membership index | Implemented for new joins | Writes `USER#{CognitoSub}` / `EVENT#{eventId}` in the same membership transaction. My Events queries this partition, then fetches event metadata by key. Existing rows require backfill. |
+| User event indexes | Implemented for new records | Membership writes `USER#{CognitoSub}` / `EVENT#{eventId}` transactionally; event creation writes `USER#{CognitoSub}` / `OWNED#{eventId}` transactionally. My Events merges them with direct partition queries. Legacy rows are backfilled conditionally by the maintenance script. |
+| Invitation rate limit | Implemented | DynamoDB stores one fixed-window counter per hashed Cognito subject/action. Create: 5/hour; resolve: 30/minute; join: 10/minute; revoke: 10/hour. Responses use `429` and `Retry-After`; API Gateway has an additional stage throttle. |
 | Other repositories | In-memory only / not implemented | User profiles, addresses, event privacy, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
 | Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client supports managed login; owner confirmed email OTP and redirect. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. Phone OTP endpoints remain in backend. Automated tests cover signed test JWTs; the new SPA flow still needs live end-to-end verification. |
@@ -336,6 +337,8 @@ conflicts, and failed outbox delivery without logging sensitive values.
 6. Deploy with alarms, backups, Streams/outbox recovery, and audit retention;
    run privacy, concurrency, and end-to-end tests before user data is onboarded.
 
-There is no durable current dataset to backfill: all existing records are
-in-memory and disappear on process restart. Keep in-memory adapters for fast
-unit tests and local development after cloud persistence is introduced.
+The Core table is durable, so legacy event and participant records may need
+index backfill. The idempotent maintenance script is available, but this
+milestone's live preview/apply could not be run because no AWS CLI profile or
+credentials were available in the execution shell. Keep in-memory adapters for
+fast unit tests and local development alongside cloud persistence.

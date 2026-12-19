@@ -8,6 +8,7 @@ from app.api.dependencies import (
 )
 from app.repositories.event_repository import EventRepository
 from app.repositories.participant_repository import ParticipantRepository
+from app.repositories.rate_limit_repository import RateLimitExceededError
 from app.matching import MatchingError
 from app.schemas.draws import RecoveryResponse
 from app.schemas.invitations import InvitationJoinRequest
@@ -57,6 +58,18 @@ def join_event(
         raise HTTPException(status_code=410, detail=str(exc)) from exc
     except ParticipantConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "invitation_rate_limited", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "invitation_rate_limited", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
 
 
 @router.get("/events/{event_id}/participants", response_model=ParticipantListResponse)

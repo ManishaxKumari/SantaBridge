@@ -63,6 +63,8 @@ class EventRepository(Protocol):
 
     def get(self, event_id: str) -> EventResponse | None: ...
 
+    def list_by_organizer(self, organizer_id: str) -> list[EventResponse]: ...
+
     def set_active_participant_count(self, event_id: str, count: int) -> EventResponse | None: ...
 
     def transition_to_drawn(
@@ -88,6 +90,13 @@ class InMemoryEventRepository:
 
     def get(self, event_id: str) -> EventResponse | None:
         return self._events.get(event_id)
+
+    def list_by_organizer(self, organizer_id: str) -> list[EventResponse]:
+        return sorted(
+            (event for event in self._events.values() if event.organizer_id == organizer_id),
+            key=lambda event: event.created_at,
+            reverse=True,
+        )
 
     def set_active_participant_count(self, event_id: str, count: int) -> EventResponse | None:
         event = self._events.get(event_id)
@@ -159,8 +168,19 @@ class DynamoDBEventRepository:
         self._table = table
 
     def add(self, event: EventResponse) -> None:
-        # Keep the in-memory repository's existing upsert semantics.
-        self._table.put_item(Item=_event_item(event))
+        # The organizer index shares the USER# partition used by memberships,
+        # but has a distinct sort-key prefix so an organizer may also join.
+        self._table.meta.client.transact_write_items(TransactItems=[
+            {"Put": {"TableName": self._table.name, "Item": _event_item(event)}},
+            {"Put": {"TableName": self._table.name, "Item": {
+                "PK": f"USER#{event.organizer_id}",
+                "SK": f"OWNED#{event.event_id}",
+                "entity_type": "USER_OWNED_EVENT",
+                "user_id": event.organizer_id,
+                "event_id": event.event_id,
+                "created_at": event.created_at.isoformat(),
+            }}},
+        ])
 
     def get(self, event_id: str) -> EventResponse | None:
         result = self._table.get_item(
@@ -169,6 +189,30 @@ class DynamoDBEventRepository:
         )
         item = result.get("Item")
         return _event_from_item(item) if item else None
+
+    def list_by_organizer(self, organizer_id: str) -> list[EventResponse]:
+        items: list[dict[str, object]] = []
+        request = {
+            "KeyConditionExpression": "PK = :pk AND begins_with(SK, :owned_prefix)",
+            "ExpressionAttributeValues": {
+                ":pk": f"USER#{organizer_id}",
+                ":owned_prefix": "OWNED#",
+            },
+            "ConsistentRead": True,
+        }
+        while True:
+            page = self._table.query(**request)
+            items.extend(page.get("Items", []))
+            last_key = page.get("LastEvaluatedKey")
+            if last_key is None:
+                break
+            request["ExclusiveStartKey"] = last_key
+        events = [
+            event
+            for item in items
+            if (event := self.get(str(item["event_id"]))) is not None
+        ]
+        return sorted(events, key=lambda event: event.created_at, reverse=True)
 
     def get_participant_revision(self, event_id: str) -> int:
         item = self._table.get_item(

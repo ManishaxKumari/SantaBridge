@@ -266,7 +266,8 @@ Request: `{ "code": "..." }`. The response includes only event ID, name,
 budget, join deadline, status, and active participant count. It does not return
 organizer identity or private data. Authentication is required; a code is not
 an identity credential. Invalid, expired, revoked, or unavailable codes return
-the same `404` response.
+the same `404` response. The verified subject is limited to 30 attempts per
+minute; excess requests return `429` with a `Retry-After` header.
 
 ### 3.4B Create and revoke invitation codes
 
@@ -277,26 +278,60 @@ Request: `{ "expires_in_hours": 168 }`; allowed range is 1–720 hours, default
 `{ "invitation_id": "inv_...", "event_id": "evt_...",
 "code": "...", "expires_at": "..." }`. The high-entropy code is returned
 only once; only its SHA-256 digest is persisted. Codes are reusable until
-expiry or organizer revocation. Use-count limits and rate limiting are not
-implemented.
+expiry or organizer revocation. Creation is limited to 5 requests per organizer
+per hour; revocation is limited to 10 per organizer per hour. Rate limits are
+keyed by a hash of the verified Cognito subject and persist in the Core table.
+Excess requests return `429` with `Retry-After`. There is no per-IP limit or
+invitation use-count cap.
 
 **DELETE** `/api/v1/events/{event_id}/invitations/{invitation_id}` (organizer
 only) returns `{ "invitation_id": "...", "event_id": "...", "status":
 "revoked" }`. Non-organizers receive `403`; missing/inactive codes receive
 `404`. DynamoDB conditionally checks validity in the membership transaction,
-so a concurrently revoked code cannot complete a new join.
+so a concurrently revoked code cannot complete a new join. A caller is limited
+to 10 join attempts per minute across invitation codes.
 
 ### 3.4C List my event memberships
 
 **GET** `/api/v1/events/me`
 
-Returns `{ "items": [...] }` for the verified Cognito `sub` only. Each item
-contains event name, budget, status/version/deadlines/count and the caller's
-participant ID, membership status, display name, and join time. No other
-participant's private input or assignment is returned. Empty membership is
-`200` with an empty array. DynamoDB performs a direct `USER#{sub}` partition
-query without a table scan. Organizer-created events are not included unless
-the organizer has also joined as a participant.
+Returns `{ "items": [...] }` for the verified Cognito `sub` only. Items include
+event name, budget, status/version/deadlines/count and a `role` of `organizer`,
+`member`, or `organizer_and_member`. Participant ID, membership status, display
+name, and join time are null for organizer-only events. No other participant's
+private input or assignment is returned. Empty result is `200` with an empty
+array. DynamoDB queries `USER#{sub}` for both membership and owned-event sort
+key prefixes, with no table scan. The safe index-backfill script is documented
+in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md); live backfill status is tracked
+in [ROADMAP.md](../docs/ROADMAP.md).
+
+Example response:
+
+```json
+{
+  "items": [
+    {
+      "event_id": "evt_example",
+      "name": "Winter Gift Exchange",
+      "budget": { "amount": "1500.00", "currency": "INR" },
+      "status": "open",
+      "draw_version": 0,
+      "join_deadline": "2026-12-20T18:00:00Z",
+      "wishlist_deadline": "2026-12-22T18:00:00Z",
+      "active_participant_count": 4,
+      "role": "organizer_and_member",
+      "participant_id": "par_example",
+      "participant_status": "active",
+      "display_name": "Anirban",
+      "joined_at": "2026-12-19T10:00:00Z"
+    }
+  ]
+}
+```
+
+For organizer-only events the four participant fields are `null` and `role` is
+`organizer`. The endpoint requires a Cognito access token; clients must not
+send a `user_id` to select whose memberships are returned.
 
 ### 3.5 List participants
 

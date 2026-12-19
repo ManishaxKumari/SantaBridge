@@ -55,10 +55,11 @@ class MyEventMembership(BaseModel):
     join_deadline: datetime
     wishlist_deadline: datetime
     active_participant_count: int
-    participant_id: str
-    participant_status: Literal["active", "withdrawn"]
-    display_name: str
-    joined_at: datetime
+    role: Literal["organizer", "member", "organizer_and_member"]
+    participant_id: str | None = None
+    participant_status: Literal["active", "withdrawn"] | None = None
+    display_name: str | None = None
+    joined_at: datetime | None = None
 
 
 class MyEventsResponse(BaseModel):

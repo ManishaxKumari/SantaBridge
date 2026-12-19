@@ -9,7 +9,7 @@ refer to code currently present, not the original project vision.
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, My Events, invitation management/join, wishlist, preference/restriction, draw, reveal, own-assignment, and recovery APIs are implemented; address/privacy APIs remain | Phases 1-3 |
-| 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | DynamoDB user-membership index and invitation rows now use conditional writes; Moto coverage exists. Backfill old membership rows, DynamoDB Local, and production hardening remain | Phase 4 contracts; validate DynamoDB Local |
+| 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | Organizer and member indexes, safe idempotent backfill script, and DynamoDB invitation counters implemented; Moto tests cover these. This milestone's AWS backfill and live invitation/index smoke verification remain blocked until the AWS CLI profile/credentials are available in the development shell | Phase 4 contracts; AWS credentials and live smoke verification |
 | 6. Authentication, security, notifications | **In Progress** | Cognito verified `sub` scopes My Events and invitation ownership. Existing pool/client supports managed email OTP. React OIDC code + PKCE and FastAPI access-token verification are integrated; backend SMS OTP endpoints remain. Full live browser E2E is pending. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
 | 7. Frontend integration | **In Progress** | React/Vite event screens now use Cognito identity and authenticated API requests. Remaining: membership recovery after browser storage loss, polished auth states, and integration flow checks | Phase 4 contract; Phase 6 identity |
 | 8. Testing and deployment | **In Progress** for unit/API tests and frontend build; **Not Started** for full live E2E, security review, and deployment | Backend tests and frontend build cover local integration; no cloud deployment, monitoring, or production hardening | Phases 4-7 |
@@ -82,8 +82,9 @@ Repeated post-draw requests replay stored metadata instead of making another
 draw. Protected routes require Cognito access tokens and use verified `sub`
 identity; health and phone-auth entry points are public. Email-management routes
 are protected. Event, participant, invitation, draw, wishlist, and settings
-repositories can use DynamoDB or their in-memory adapters. My Events uses a
-direct `USER#{sub}` query without a client identity selector.
+repositories can use DynamoDB or their in-memory adapters. My Events merges
+direct `USER#{sub}` membership and organizer indexes without a client identity
+selector. Invitation endpoints enforce fixed-window subject limits.
 `backend/API_DESIGN.md` documents the contract and remaining limitations.
 
 **Remaining:** finish the live Cognito browser/API check and extend structured
@@ -95,7 +96,8 @@ error and integration coverage.
 
 **Evidence:** Event and Participant rows use `EVENT#{id}/META`,
 `MEMBER#{participant_id}`, membership guard `USER#{sub}`,
-My Events index `USER#{sub}/EVENT#{event_id}`, and
+My Events index `USER#{sub}/EVENT#{event_id}` plus organizer index
+`USER#{sub}/OWNED#{event_id}`, and
 `PARTICIPANT#{participant_id}/MEMBERSHIP`. Invitation lookup uses
 `INVITE#{sha256_digest}/META` and event index `EVENT#{id}/INVITATION#{id}`.
 Draw versions use
@@ -116,8 +118,10 @@ one, and writes safe retry metadata. Moto tests and live AWS verification in
 and history; the verification script removes only its unique temporary rows.
 
 **Limitations:** the API is not deployed. Existing membership rows created
-before the user event index was added need a one-time backfill to appear in My
-Events. Editable wishlist/settings persistence is implemented. Draw versions
+before the user event index was added need the conditional one-time backfill to
+appear in My Events. The dry-run/apply script is implemented but was not run
+against AWS in this milestone because the configured CLI profile was absent
+from the available shell. Editable wishlist/settings persistence is implemented. Draw versions
 also snapshot matching inputs for recovery. Staging cleanup is explicit, not scheduled; the table has no TTL
 configuration. The live verification script checks that wishlist, preference,
 and restriction records can be read after repository reinitialization, then
