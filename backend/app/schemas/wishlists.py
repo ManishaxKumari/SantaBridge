@@ -64,3 +64,21 @@ class WishlistResponse(BaseModel):
     items: list[WishlistItemResponse]
     updated_at: datetime | None
     discovery: GiftDiscoveryResponse
+
+
+class RecipientWishlistResponse(BaseModel):
+    """The wishlist of the one person the caller is gifting, after reveal only.
+
+    Carries no user IDs and nothing about anyone else's assignment.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    draw_version: int
+    recipient_participant_id: str
+    recipient_display_name: str
+    submitted: bool
+    items: list[WishlistItemResponse]
+    updated_at: datetime | None
+    discovery: GiftDiscoveryResponse

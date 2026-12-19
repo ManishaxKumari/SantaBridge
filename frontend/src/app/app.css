@@ -56,6 +56,10 @@
   backdrop-filter: blur(14px);
   border-bottom: 1px solid rgba(216, 180, 119, 0.14);
 }
+/* Right-hand item (Sign in link or profile menu) hugs its content. */
+.app-nav > :last-child {
+  justify-self: end;
+}
 .app-links {
   display: flex;
   gap: 6px;
@@ -973,6 +977,60 @@ input[aria-invalid='true'],
 }
 .assignment-reveal p {
   margin: 0;
+}
+
+/* The recipient's wishlist, shown to their Santa only. */
+.their-wishes {
+  width: 100%;
+  max-width: 520px;
+  margin: 14px 0 6px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(216, 180, 119, 0.22);
+  background: rgba(29, 8, 13, 0.35);
+  text-align: left;
+}
+.their-wishes ul {
+  list-style: none;
+  margin: 10px 0 14px;
+  padding: 0;
+}
+.their-wishes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(216, 180, 119, 0.12);
+}
+.their-wishes li:first-child {
+  border-top: 0;
+}
+.their-wishes li div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.their-price {
+  color: var(--gold);
+  white-space: nowrap;
+}
+.their-link,
+.their-wishes .link {
+  color: var(--gold);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .their-wishes li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .their-link {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ---------- Responsive ---------- */

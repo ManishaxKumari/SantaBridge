@@ -538,6 +538,53 @@ draw-version selector.
 Organizers who are not active participants cannot use this endpoint to view
 assignments. There is no normal API route for arbitrary or historical draws.
 
+### 3.11a Fetch the current user's recipient's wishlist
+
+**GET** `/api/v1/events/{event_id}/assignments/me/wishlist`
+
+Purpose: let a giver shop for the one person they drew. Runs exactly the same
+checks as 3.11 (revealed event, active caller, valid current assignment), then
+returns that recipient's saved wishlist. Cognito access token is required.
+
+Request JSON: none. No participant, recipient or user selector is accepted, so
+a caller can only ever read the wishlist of their own current recipient.
+
+Response `200`:
+
+```json
+{
+  "event_id": "evt_opaque",
+  "draw_version": 2,
+  "recipient_participant_id": "par_recipient",
+  "recipient_display_name": "Taylor",
+  "submitted": true,
+  "items": [
+    {
+      "item_id": "wli_opaque",
+      "product_name": "Wool scarf",
+      "description": null,
+      "estimated_price": "1200",
+      "currency": "INR",
+      "amazon_search_url": "https://www.amazon.in/s?k=Wool+scarf"
+    }
+  ],
+  "updated_at": "2026-12-19T10:00:00Z",
+  "discovery": {
+    "title": "Find other items?",
+    "amazon_search_url": "https://www.amazon.in/s?k=gift+ideas",
+    "search_query": "gift ideas"
+  }
+}
+```
+
+If the recipient saved nothing, `submitted` is `false` and `items` is empty.
+After a dropout recovery the endpoint follows the new current draw, so a giver
+whose recipient changed sees the new person's list. A withdrawn member's
+wishlist is never returned. The response carries no user IDs.
+
+Statuses: `200`, `403` caller is not an active participant, `404` event not
+found, `409` draw is not revealed or the current assignment is invalid.
+
 ### 3.12 Withdraw a participant and recover
 
 **POST** `/api/v1/events/{event_id}/participants/me/withdraw`

@@ -12,6 +12,10 @@ class WishlistRepository(Protocol):
 
     def get_for_user(self, event_id: str, user_id: str) -> WishlistResponse | None: ...
 
+    def get_for_participant(self, event_id: str, participant_id: str) -> WishlistResponse | None:
+        """Read one member's wishlist by participant ID (caller authorizes first)."""
+        ...
+
 
 class WishlistRepositoryConflictError(RuntimeError):
     """Event or membership state changed before the private write committed."""
@@ -39,6 +43,9 @@ class InMemoryWishlistRepository:
             ),
             None,
         )
+
+    def get_for_participant(self, event_id: str, participant_id: str) -> WishlistResponse | None:
+        return self._wishlists.get((event_id, participant_id))
 
 
 class DynamoDBWishlistRepository:
@@ -114,6 +121,30 @@ class DynamoDBWishlistRepository:
             ConsistentRead=True,
         ).get("Item")
         if item is None or item.get("user_id") != user_id:
+            return None
+        return WishlistResponse(
+            event_id=event_id,
+            participant_id=participant_id,
+            submitted=bool(item["submitted"]),
+            items=item["items"],
+            updated_at=item.get("updated_at"),
+            discovery=item["discovery"],
+        )
+
+
+    def get_for_participant(self, event_id: str, participant_id: str) -> WishlistResponse | None:
+        event_pk = f"EVENT#{event_id}"
+        member = self._table.get_item(
+            Key={"PK": event_pk, "SK": f"MEMBER#{participant_id}"},
+            ConsistentRead=True,
+        ).get("Item")
+        if member is None or member.get("status") != "active":
+            return None
+        item = self._table.get_item(
+            Key={"PK": event_pk, "SK": f"WISHLIST#{participant_id}"},
+            ConsistentRead=True,
+        ).get("Item")
+        if item is None or item.get("user_id") != member.get("user_id"):
             return None
         return WishlistResponse(
             event_id=event_id,

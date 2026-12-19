@@ -285,3 +285,18 @@ def test_api_keeps_dynamodb_wishlists_and_settings_private_per_user(table):
             ).status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+def test_wishlist_lookup_by_participant_for_assigned_giver(table):
+    _, participants = seed_event_members(table)
+    repo = DynamoDBWishlistRepository(table)
+    wishlist = make_wishlist()
+    repo.save(wishlist, "user-a")
+
+    assert DynamoDBWishlistRepository(table).get_for_participant("evt_private", "participant-a") == wishlist
+    assert repo.get_for_participant("evt_private", "participant-b") is None
+    assert repo.get_for_participant("evt_other", "participant-a") is None
+
+    # A withdrawn member's wishlist is no longer served to anyone.
+    participants.set_status("participant-a", "withdrawn")
+    assert repo.get_for_participant("evt_private", "participant-a") is None

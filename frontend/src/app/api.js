@@ -94,4 +94,7 @@ export const api = {
     }),
   myAssignment: (eventId, _userId) =>
     request('GET', `/events/${encodeURIComponent(eventId)}/assignments/me`),
+  /** Only your own recipient's wishlist, and only after the reveal. */
+  recipientWishlist: (eventId) =>
+    request('GET', `/events/${encodeURIComponent(eventId)}/assignments/me/wishlist`),
 }
