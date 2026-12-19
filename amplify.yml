@@ -1,0 +1,28 @@
+# Amplify Hosting build for the React frontend (monorepo: app lives in frontend/).
+# Set these environment variables in the Amplify console (App settings > Environment variables):
+#   VITE_API_BASE              = ApiUrl output of the SAM stack (no trailing slash)
+#   VITE_COGNITO_REGION        = ap-south-1
+#   VITE_COGNITO_USER_POOL_ID  = your pool ID
+#   VITE_COGNITO_CLIENT_ID     = the public app client ID
+#   VITE_COGNITO_AUTHORITY     = https://cognito-idp.<region>.amazonaws.com/<pool id>
+#   VITE_COGNITO_REDIRECT_URI  = https://<branch>.<app id>.amplifyapp.com/
+#   VITE_COGNITO_LOGOUT_URI    = https://<branch>.<app id>.amplifyapp.com/
+#   AMPLIFY_MONOREPO_APP_ROOT  = frontend
+version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - npm ci
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*

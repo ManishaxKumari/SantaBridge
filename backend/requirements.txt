@@ -1,12 +1,8 @@
-# Runtime dependencies
+# Runtime dependencies (also what the Lambda package installs)
 fastapi
 uvicorn
 pydantic
 boto3
 botocore[crt]
 PyJWT[crypto]
-
-# Development and test dependencies
-pytest
-httpx
-moto[dynamodb]
+mangum

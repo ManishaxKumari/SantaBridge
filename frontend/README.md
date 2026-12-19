@@ -84,9 +84,9 @@ view, shell, shared UI, dashboard panels in `src/app/event`) and `src/pages`.
   localStorage by Cognito `sub`; these labels are not authorization evidence.
   Email OTP is handled by Cognito managed login. The backend's SMS OTP APIs
   remain available, but the frontend currently uses the hosted login page.
-- **Data is in memory.** Restarting the backend wipes every event.
-- **No "recipient's wishlist" view.** The backend has no endpoint that lets a
-  giver read their recipient's wishlist, so the assignment card shows only a
-  name and the budget.
-- **Hosting:** the app uses client-side routes, so Amplify (or any static host)
-  needs a rewrite of unknown paths to `/index.html`.
+- **Local data is in memory** unless `STORAGE_BACKEND=dynamodb` is set for the
+  backend; the deployed Lambda always uses DynamoDB.
+- **Recipient's wishlist:** after the reveal, the gift card shows the wishlist
+  of the one person you drew (`GET /events/{id}/assignments/me/wishlist`).
+- **Hosting:** see [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md). The SPA needs the
+  rewrite rule in `amplify-rewrites.json` so deep links load `/index.html`.

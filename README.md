@@ -121,7 +121,7 @@ Use Python 3.11 or newer. From the repository root, in PowerShell:
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
 ```
 
 Start the API from `backend/`:
@@ -241,6 +241,8 @@ those rules.
   contracts, security rules, and service behavior.
 - [Database design](DATABASE_DESIGN.md) - proposed DynamoDB entities, keys,
   access patterns, privacy rules, transaction strategy, and migration plan.
+- [Deployment](docs/DEPLOYMENT.md) — Lambda + API Gateway (SAM), Amplify
+  Hosting, Cognito callback URLs and CORS.
 
 ## Contributing
 

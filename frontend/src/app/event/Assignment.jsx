@@ -4,6 +4,37 @@ import { api } from '../api.js'
 import { rememberSeen, seenFor, useIdentity } from '../identity.js'
 import { ErrorNote, Notice, Panel, money } from '../ui.jsx'
 
+function TheirWishlist({ wishlist, event }) {
+  if (!wishlist) return null
+  const name = wishlist.recipient_display_name
+  return (
+    <div className="their-wishes">
+      <p className="kicker kicker-sm">{name}’s wishlist</p>
+      {wishlist.items.length === 0 ? (
+        <p className="muted small">{name} hasn’t added any wishes. Time to improvise.</p>
+      ) : (
+        <ul>
+          {wishlist.items.map((item) => (
+            <li key={item.item_id}>
+              <div>
+                <strong>{item.product_name}</strong>
+                {item.description && <span className="muted small">{item.description}</span>}
+              </div>
+              <span className="their-price">{money(item.estimated_price, item.currency)}</span>
+              <a className="their-link" href={item.amazon_search_url} target="_blank" rel="noreferrer noopener">
+                Find it ↗
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      <a className="link small" href={wishlist.discovery.amazon_search_url} target="_blank" rel="noreferrer noopener">
+        Browse other gift ideas around {money(event.budget.amount, event.budget.currency)} ↗
+      </a>
+    </div>
+  )
+}
+
 function GiftBox({ open, onOpen, busy }) {
   return (
     <button className={`giftbox ${open ? 'is-open' : ''}`} onClick={onOpen} disabled={open || busy} aria-label="Unwrap your assignment">
@@ -28,12 +59,15 @@ export default function Assignment({ event, userId }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [change, setChange] = useState(null)
+  const [wishlist, setWishlist] = useState(null)
 
   const fetchIt = async () => {
     setBusy(true)
     setError(null)
     try {
       const a = await api.myAssignment(event.event_id, userId)
+      // Their wishlist is a bonus: if it fails, still show who they drew.
+      api.recipientWishlist(event.event_id).then(setWishlist, () => setWishlist(null))
       const prev = seenFor(null, event.event_id, userId) // latest, not render-time
       if (prev?.recipientId && prev.recipientId !== a.recipient.participant_id) setChange('changed')
       else if (prev?.drawVersion && prev.drawVersion < a.draw_version) setChange('kept')
@@ -109,6 +143,9 @@ export default function Assignment({ event, userId }) {
                 Budget around <strong>{money(event.budget.amount, event.budget.currency)}</strong>. Keep it secret, keep it
                 kind.
               </p>
+              {wishlist?.recipient_participant_id === assignment.recipient.participant_id && (
+                <TheirWishlist wishlist={wishlist} event={event} />
+              )}
               <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>
                 Hide
               </button>
