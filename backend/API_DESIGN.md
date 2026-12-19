@@ -2,17 +2,19 @@
 
 This document defines the business HTTP contract. The current FastAPI app
 implements health, event, participant, wishlist, preference, restriction,
-draw-generation, reveal, and own-assignment retrieval endpoints. Business data
-is stored temporarily in memory. Verified authentication, durable persistence,
-and notification delivery are not implemented.
+draw-generation, reveal, own-assignment retrieval, and participant withdrawal/
+recovery endpoints. Business data is stored temporarily in memory. Verified
+authentication, durable persistence, and notification delivery are not
+implemented.
 
 ## 1. Current backend and matching interfaces
 
 The current backend contains the framework-independent `app/matching/`
 package and FastAPI routes for health, events, participants, wishlists,
-participant preferences/restrictions, draw generation/reveal, and own
-assignment retrieval. Business APIs use process-local in-memory repositories.
-Verified authentication and durable persistence are not implemented.
+participant preferences/restrictions, draw generation/reveal, own-assignment
+retrieval, and participant withdrawal/recovery. Business APIs use process-local
+in-memory repositories. Verified authentication and durable persistence are
+not implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -24,7 +26,8 @@ Public matching functions exported from `app.matching`:
   previous_assignment, forbidden_pairs=(), *, preferred_givers=None,
   draw_version, rng=None)`
 - `recover_after_reveal(participants, withdrawn_participant_ids,
-  previous_assignment, forbidden_pairs=(), *, draw_version, rng=None)`
+  previous_assignment, forbidden_pairs=(), *, draw_version,
+  preferred_givers=None, rng=None)`
 - `validate_assignment(participants, assignment, forbidden_pairs=())`
 
 `forbidden_pairs` is a collection of directed `(giver_id, recipient_id)` pairs.
@@ -481,21 +484,21 @@ assignments. There is no normal API route for arbitrary or historical draws.
 **POST** `/api/v1/events/{event_id}/participants/me/withdraw`
 
 Purpose: withdraw the caller and invoke the workflow matching the event state.
-The existing contract uses POST. In local development only, `user_id` is
-provided in the body until authenticated identity is available.
+This endpoint preserves the existing POST path. It supports before-draw
+withdrawal and post-draw recovery. In local development, `user_id` is supplied
+in the body until authenticated identity is available.
 
 Request:
 
 ```json
 {
-  "expected_draw_version": 2,
   "user_id": "dev-user-123",
-  "reason": "Unable to participate"
+  "expected_draw_version": 2
 }
 ```
 
-`reason` is optional and should not be placed in notifications or shared event
-views without a separate policy.
+`expected_draw_version` is optional before a draw and required after draw
+generation. It prevents recovery against a stale draw.
 
 Response `200`:
 
@@ -505,32 +508,47 @@ Response `200`:
   "participant_id": "par_current_user",
   "participant_status": "withdrawn",
   "scenario": "already_revealed",
+  "previous_draw_version": 2,
   "draw_version": 3,
+  "superseded_draw_version": 2,
   "active_participant_ids": ["par_1", "par_2", "par_3"],
+  "active_participant_count": 3,
   "preserved_assignment_count": 2,
   "changed_assignment_count": 1,
   "changed_assignment_participant_ids": ["par_3"],
   "affected_participant_ids": ["par_1", "par_3", "par_current_user"],
-  "notification_recipient_ids": ["par_3"]
+  "notification_recipient_ids": ["par_3"],
+  "previous_assignments_were_revealed": true,
+  "previously_disclosed_assignments_cannot_be_undone": true
 }
 ```
 
-Response includes identifiers and counts only. It must omit `assignment`, giver →
-recipient maps, new recipient IDs/names, wishlist content, and notification
-content. The caller cannot fetch another participant's assignment from this
-response.
+Response includes participant identifiers and counts, but no giver-to-recipient
+pairs or assignment mapping. It omits recipient names, wishlist content, and
+notification content. The caller cannot fetch another participant's assignment
+from this response.
 
-Statuses: `200` for supported pre-draw withdrawal, `401`/`403` once auth is
-implemented, `404` event/participant not found, `409` already withdrawn,
-drawn/revealed state unsupported by the current participant service, `422`
-no valid matching remains, `503` future atomic recovery persistence failure.
+For pre-reveal recovery, `scenario` is `drawn_unrevealed`; the new version
+returns to `drawn` and must be revealed before assignment retrieval. For
+post-reveal recovery, `scenario` is `already_revealed`; the new version remains
+revealed so participants can fetch current assignments. The previous revealed
+version remains in history and is marked superseded. Its disclosure cannot be
+undone. The response contains only IDs, counts, scenario, and state flags; it
+never contains assignment pairs or recipient names. Notification candidates
+are participant IDs only; delivery is not implemented.
 
-Authentication: required. Authorization: a participant may withdraw only
-themselves through this route. The current service supports only before-draw
-withdrawal because there is no persisted assignment repository or draw service
-to safely invoke `withdraw_before_reveal` or `recover_after_reveal`. If
-organizer-initiated removal is required, define a separate organizer route and
-audit policy rather than allowing the organizer to impersonate a participant.
+Statuses: `200`, `404` event/participant not found, `409` stale version,
+unsupported state, duplicate withdrawal without a matching retry, or fewer
+than two remaining active participants, `422` no valid replacement matching,
+`503` recovery persistence failure. A repeated request with the same user and
+expected previous version replays its original metadata without creating
+another draw.
+
+Authentication: verified authentication is not implemented. Authorization is
+scoped to the participant mapped from the supplied development `user_id`; this
+value is forgeable. Production must derive identity from verified authentication.
+If organizer-initiated removal is required, define a separate organizer route
+and audit policy rather than allowing the organizer to impersonate a participant.
 
 ## 4. Pydantic models (proposed)
 
@@ -683,26 +701,29 @@ class AssignmentResponse(APIModel):
 
 class WithdrawalRequest(APIModel):
     user_id: OpaqueId  # Development only; production derives this from verified auth.
+    expected_draw_version: int | None = Field(default=None, ge=0)
 
 class RecoveryScenario(StrEnum):
-    BEFORE_DRAW = "before_draw"
     DRAWN_UNREVEALED = "drawn_unrevealed"
     ALREADY_REVEALED = "already_revealed"
 
-class WithdrawalResponse(APIModel):
+class RecoveryResponse(APIModel):
     event_id: OpaqueId
     participant_id: OpaqueId
-    participant_status: ParticipantStatus
-    scenario: RecoveryScenario
-    previous_draw_version: int = Field(ge=0)
-    draw_version: int = Field(ge=1)
-    superseded_draw_version: int | None = Field(default=None, ge=1)
+    participant_status: Literal["withdrawn"]
+    scenario: Literal["drawn_unrevealed", "already_revealed"]
+    previous_draw_version: int = Field(ge=1)
+    draw_version: int = Field(ge=2)
+    superseded_draw_version: int = Field(ge=1)
     active_participant_ids: list[OpaqueId]
+    active_participant_count: int = Field(ge=2)
     preserved_assignment_count: int = Field(ge=0)
     changed_assignment_count: int = Field(ge=0)
     changed_assignment_participant_ids: list[OpaqueId]
     affected_participant_ids: list[OpaqueId]
     notification_recipient_ids: list[OpaqueId]
+    previous_assignments_were_revealed: bool
+    previously_disclosed_assignments_cannot_be_undone: bool
 
 class ErrorResponse(APIModel):
     code: str
@@ -765,29 +786,33 @@ Service call flow:
    assignment in the internal draw repository and advance the event to status
    `drawn` with a compare-and-set version check. In-memory locks and rollback
    cover ordinary in-process failures, but this is not a durable transaction.
-2. **Withdraw before draw:** call `withdraw_before_draw(...)` and persist the
-   returned assignment as the first version.
-3. **Withdraw while drawn/unrevealed:** call
-   `withdraw_before_reveal(..., previous_assignment=..., draw_version=...)`;
-   atomically mark the old version superseded and persist only the new current
-   version as reveal eligible.
+2. **Withdraw before draw (implemented):** retain the existing participant
+   service behavior: mark the caller withdrawn and update the active count.
+3. **Withdraw while drawn/unrevealed (implemented):** call
+   `withdraw_before_reveal(..., previous_assignment=..., preferred_givers=...,
+   draw_version=...)`; mark the old record superseded, retain it in history,
+   and persist the new current version as reveal eligible.
 4. **Reveal draw (implemented):** verify the event is on the latest `drawn`
    version, load the corresponding stored record, confirm its participant set
    matches the active roster, independently validate the assignment against
    stored hard restrictions, then transition event status to `revealed`. A
    repeated reveal for that same valid version returns the same success body.
-5. **Withdraw after reveal:** call
-   `recover_after_reveal(..., previous_assignment=..., draw_version=...)`;
-   persist the new version without deleting prior revealed history. Queue private
-   notifications addressed by `notification_recipient_ids`; messages may say
-   that an assignment changed but must not include the recipient's name.
+5. **Withdraw after reveal (implemented):** call
+   `recover_after_reveal(..., previous_assignment=..., preferred_givers=...,
+   draw_version=...)`; the existing Hungarian solver prioritizes preserving
+   valid assignments, then soft preference scores. Persist the next version as
+   revealed, mark the previous record superseded without deleting history, and
+   return changed/affected/notification-candidate IDs only. Previously revealed
+   information cannot be made secret again. Notification delivery is not
+   implemented.
 6. **Fetch assignment (implemented):** resolve the current development
    `user_id` to an active participant, load only the event's latest revealed
    draw, validate the stored record, and return only that participant's
    assigned recipient ID and display name. Production must replace the
    supplied `user_id` with the verified authentication subject.
 
-Matching failures map to `422` and do not persist a draw. Durable deployments
+Matching and recovery failures map to `422` and do not commit a partial draw,
+withdrawal, or recovery version. Durable deployments
 must make the event version transition and draw record atomic with a database
 transaction or a versioned write protocol using compare-and-swap. The current
 in-memory implementation cannot guarantee recovery from process termination
@@ -857,11 +882,12 @@ between repository operations.
   Decide which service boundary is trusted and ensure route code receives only
   privacy-filtered metadata.
 - Recovery metadata uses `affected_participant_ids` for withdrawn users and
-  endpoints of changed assignment edges; notifications target active givers
-  whose recipient changed. Confirm these semantics before implementing messaging.
+  endpoints of changed assignment edges; notification candidates are active
+  givers whose recipient changed. Confirm these semantics before implementing
+  messaging.
 - `draw_version` starts at zero and increments for each generated/recovered
-  draw. Decide whether no-op withdrawals should be rejected or idempotently
-  return the current version.
+  draw. A repeated post-draw withdrawal with the original expected version
+  replays its saved metadata; other duplicate or stale requests return `409`.
 - Decide retention and access policy for revealed draw history, audit events,
   withdrawn participant data, and deleted accounts.
 - Budget amount/currency policy, supported currencies, invitation limits,

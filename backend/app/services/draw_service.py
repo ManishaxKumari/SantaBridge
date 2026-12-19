@@ -3,8 +3,14 @@
 from datetime import datetime, timezone
 from threading import RLock
 
-from app.matching import MatchingError, generate_assignment, validate_assignment
-from app.repositories.draw_repository import DrawRepository, StoredDraw
+from app.matching import (
+    MatchingError,
+    generate_assignment,
+    recover_after_reveal,
+    validate_assignment,
+    withdraw_before_reveal,
+)
+from app.repositories.draw_repository import DrawRepository, StoredDraw, StoredWithdrawal
 from app.repositories.event_repository import EventRepository
 from app.repositories.participant_repository import ParticipantRepository
 from app.repositories.settings_repository import SettingsRepository
@@ -12,6 +18,7 @@ from app.schemas.draws import (
     AssignmentResponse,
     AssignedRecipient,
     DrawResponse,
+    RecoveryResponse,
     RevealResponse,
 )
 from app.services.event_service import EventNotFoundError, EventService
@@ -40,8 +47,7 @@ class AssignmentAccessError(PermissionError):
 
 class DrawService:
     # Serializes draw creation across service instances in this process.
-    _creation_lock = RLock()
-    _reveal_lock = RLock()
+    _state_lock = RLock()
 
     def __init__(
         self,
@@ -61,7 +67,7 @@ class DrawService:
     def generate_draw(
         self, event_id: str, user_id: str, expected_draw_version: int
     ) -> DrawResponse:
-        with self._creation_lock:
+        with self._state_lock:
             event = self._event_service.get_event(event_id)
             if event.organizer_id != user_id:
                 raise DrawAccessError("Only the event organizer can generate a draw.")
@@ -132,7 +138,7 @@ class DrawService:
         draw_version: int,
         expected_draw_version: int,
     ) -> RevealResponse:
-        with self._reveal_lock:
+        with self._state_lock:
             event = self._event_service.get_event(event_id)
             if event.organizer_id != user_id:
                 raise DrawAccessError("Only the event organizer can reveal a draw.")
@@ -143,7 +149,11 @@ class DrawService:
             if event.status not in {"drawn", "revealed"}:
                 raise DrawConflictError("The event has no completed draw eligible for reveal.")
 
-            self._get_valid_draw(event_id, draw_version)
+            draw = self._get_valid_draw(
+                event_id,
+                draw_version,
+                expected_revealed=(event.status == "revealed"),
+            )
             if event.status == "revealed":
                 # A repeat request for the current valid version is idempotent.
                 return RevealResponse(
@@ -152,18 +162,23 @@ class DrawService:
                     status="revealed",
                 )
 
+            if draw.superseded_by_version is not None or not self._draws.set_revealed(
+                event_id, draw_version, True
+            ):
+                raise DrawConflictError("The draw is invalid or has been superseded.")
             updated = self._events.transition_to_revealed(event_id, draw_version)
             if updated is None:
                 # A concurrent identical reveal may have completed between the
                 # read and transition. Return success only for that same version.
                 latest = self._event_service.get_event(event_id)
                 if latest.status == "revealed" and latest.draw_version == draw_version:
-                    self._get_valid_draw(event_id, draw_version)
+                    self._get_valid_draw(event_id, draw_version, expected_revealed=True)
                     return RevealResponse(
                         event_id=event_id,
                         draw_version=draw_version,
                         status="revealed",
                     )
+                self._draws.set_revealed(event_id, draw_version, False)
                 raise DrawConflictError("The draw is no longer eligible for reveal.")
             return RevealResponse(
                 event_id=event_id,
@@ -172,6 +187,10 @@ class DrawService:
             )
 
     def get_my_assignment(self, event_id: str, user_id: str) -> AssignmentResponse:
+        with self._state_lock:
+            return self._get_my_assignment(event_id, user_id)
+
+    def _get_my_assignment(self, event_id: str, user_id: str) -> AssignmentResponse:
         event = self._event_service.get_event(event_id)
         if event.status != "revealed":
             raise DrawConflictError("Assignments are available only after reveal.")
@@ -180,7 +199,9 @@ class DrawService:
         if participant is None or participant.status != "active":
             raise AssignmentAccessError("An active participant is required.")
 
-        draw = self._get_valid_draw(event_id, event.draw_version)
+        draw = self._get_valid_draw(
+            event_id, event.draw_version, expected_revealed=True
+        )
         recipient_id = draw.assignment.get(participant.participant_id)
         if recipient_id is None:
             raise DrawConflictError("The latest draw has no assignment for this participant.")
@@ -204,10 +225,20 @@ class DrawService:
             ),
         )
 
-    def _get_valid_draw(self, event_id: str, draw_version: int) -> StoredDraw:
+    def _get_valid_draw(
+        self,
+        event_id: str,
+        draw_version: int,
+        *,
+        expected_revealed: bool | None = None,
+    ) -> StoredDraw:
         draw = self._draws.get(event_id, draw_version)
         if draw is None or draw.event_id != event_id or draw.draw_version != draw_version:
             raise DrawConflictError("The requested current draw is missing or superseded.")
+        if draw.superseded_by_version is not None:
+            raise DrawConflictError("The requested draw version has been superseded.")
+        if expected_revealed is not None and draw.revealed != expected_revealed:
+            raise DrawConflictError("Draw and event reveal states are inconsistent.")
         if len(draw.participant_ids) < 2:
             raise DrawConflictError("The stored draw is incomplete or invalid.")
 
@@ -224,3 +255,158 @@ class DrawService:
         except MatchingError as exc:
             raise DrawConflictError("The stored draw is incomplete or invalid.") from exc
         return draw
+
+    def withdraw_after_draw(
+        self,
+        event_id: str,
+        user_id: str,
+        expected_draw_version: int | None,
+    ) -> RecoveryResponse:
+        with self._state_lock:
+            event = self._event_service.get_event(event_id)
+            participant = self._participants.get_by_user(event_id, user_id)
+            if participant is None:
+                raise EventNotFoundError("Participant not found.")
+
+            if participant.status == "withdrawn":
+                previous = self._draws.get_withdrawal(event_id, participant.participant_id)
+                if (
+                    previous is not None
+                    and previous.user_id == user_id
+                    and expected_draw_version == previous.expected_draw_version
+                ):
+                    return previous.response
+                raise DrawConflictError("Participant has already withdrawn.")
+            if participant.status != "active":
+                raise DrawConflictError("Participant is not active.")
+            if event.status not in {"drawn", "revealed"} or event.draw_version < 1:
+                raise DrawConflictError("Post-draw withdrawal requires a current draw.")
+            if expected_draw_version is None:
+                raise DrawConflictError("expected_draw_version is required after a draw.")
+            if expected_draw_version != event.draw_version:
+                raise DrawConflictError("The expected draw version is stale.")
+
+            previous_draw = self._get_valid_draw(
+                event.event_id,
+                event.draw_version,
+                expected_revealed=(event.status == "revealed"),
+            )
+            current_participants = [
+                item
+                for item in self._participants.list_by_event(event_id)
+                if item.status == "active"
+            ]
+            active_after = [
+                item.participant_id
+                for item in current_participants
+                if item.participant_id != participant.participant_id
+            ]
+            if len(active_after) < 2:
+                raise InsufficientParticipantsError(
+                    "At least two active participants must remain after withdrawal."
+                )
+
+            forbidden_pairs, preferred_givers = self._settings.matching_inputs(
+                event_id, allow_non_open_event=True
+            )
+            if event.status == "drawn":
+                recovery = withdraw_before_reveal(
+                    [item.participant_id for item in current_participants],
+                    [participant.participant_id],
+                    previous_draw.assignment,
+                    forbidden_pairs,
+                    preferred_givers=preferred_givers,
+                    draw_version=event.draw_version,
+                )
+            else:
+                recovery = recover_after_reveal(
+                    [item.participant_id for item in current_participants],
+                    [participant.participant_id],
+                    previous_draw.assignment,
+                    forbidden_pairs,
+                    draw_version=event.draw_version,
+                    preferred_givers=preferred_givers,
+                )
+            active_ids = list(recovery.metadata.active_participant_ids)
+            active_set = set(active_ids)
+            active_forbidden = tuple(
+                (giver, recipient)
+                for giver, recipient in forbidden_pairs
+                if giver in active_set and recipient in active_set
+            )
+            validate_assignment(active_ids, recovery.assignment, active_forbidden)
+
+            next_version = event.draw_version + 1
+            generated_at = datetime.now(timezone.utc)
+            replacement = StoredDraw(
+                event_id=event_id,
+                draw_version=next_version,
+                participant_ids=tuple(active_ids),
+                forbidden_pairs=active_forbidden,
+                assignment=dict(recovery.assignment),
+                generated_at=generated_at,
+                revealed=(event.status == "revealed"),
+            )
+            metadata = recovery.metadata
+            response = RecoveryResponse(
+                event_id=event_id,
+                participant_id=participant.participant_id,
+                scenario=metadata.scenario,
+                previous_draw_version=metadata.previous_draw_version,
+                draw_version=metadata.new_draw_version,
+                superseded_draw_version=metadata.superseded_draw_version or event.draw_version,
+                active_participant_ids=list(metadata.active_participant_ids),
+                active_participant_count=len(metadata.active_participant_ids),
+                preserved_assignment_count=metadata.preserved_assignment_count,
+                changed_assignment_count=metadata.changed_assignment_count,
+                changed_assignment_participant_ids=list(
+                    metadata.changed_assignment_participant_ids
+                ),
+                affected_participant_ids=list(metadata.affected_participant_ids),
+                notification_recipient_ids=list(metadata.notification_recipient_ids),
+                previous_assignments_were_revealed=metadata.previous_assignments_were_revealed,
+                previously_disclosed_assignments_cannot_be_undone=(
+                    metadata.previous_assignments_were_revealed
+                ),
+            )
+
+            new_draw_saved = False
+            previous_marked_superseded = False
+            try:
+                self._draws.save(replacement)
+                new_draw_saved = True
+                previous_marked_superseded = self._draws.mark_superseded(
+                    event_id, event.draw_version, next_version
+                )
+                if not previous_marked_superseded:
+                    raise DrawPersistenceError("Could not mark the previous draw superseded.")
+                if self._participants.set_status(participant.participant_id, "withdrawn") is None:
+                    raise DrawPersistenceError("Could not mark the participant withdrawn.")
+                new_count = len(active_ids)
+                self._events.set_active_participant_count(event_id, new_count)
+                updated_event = self._events.advance_after_recovery(
+                    event_id, event.draw_version, event.status
+                )
+                if updated_event is None:
+                    raise DrawConflictError("Event state changed while recovery was running.")
+                self._draws.save_withdrawal(
+                    StoredWithdrawal(
+                        event_id=event_id,
+                        participant_id=participant.participant_id,
+                        user_id=user_id,
+                        expected_draw_version=expected_draw_version,
+                        response=response,
+                    )
+                )
+            except Exception as exc:
+                if previous_marked_superseded:
+                    self._draws.clear_superseded(event_id, event.draw_version)
+                if new_draw_saved:
+                    self._draws.delete(event_id, next_version)
+                self._draws.delete_withdrawal(event_id, participant.participant_id)
+                self._participants.set_status(participant.participant_id, "active")
+                self._events.add(event)
+                if isinstance(exc, (DrawConflictError, DrawPersistenceError)):
+                    raise
+                raise DrawPersistenceError("Could not commit withdrawal recovery.") from exc
+            return response

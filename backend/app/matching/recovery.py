@@ -3,11 +3,12 @@
 Algorithm and complexity:
     Withdrawn IDs are removed from both sides of the graph before matching.
     Before-draw and unrevealed-draw scenarios call the normal matcher. After
-    reveal, each still-active old edge that remains hard-constraint-eligible is
-    represented as a synthetic one-point preference; the existing Hungarian
-    solver maximizes the number of preserved giver assignments. Revealed
-    recovery costs O(n^3) time and O(n^2) space for n active participants. The
-    normal matcher costs O(VE) without preferences or O(n^3) with preferences.
+    reveal, each still-active old edge that remains hard-constraint-eligible
+    receives a weight of n+1. User soft-preference edges receive one additional
+    point, so the existing Hungarian solver first maximizes preserved giver
+    assignments and then uses preferences as a tie-breaker. Revealed recovery
+    costs O(n^3) time and O(n^2) space for n active participants. The normal
+    matcher costs O(VE) without preferences or O(n^3) with preferences.
 
 Assumptions:
     Draw versions are non-negative integers, starting at zero before the first
@@ -117,15 +118,17 @@ def recover_after_reveal(
     forbidden_pairs: Iterable[tuple[str, str]] = (),
     *,
     draw_version: int,
+    preferred_givers: Mapping[str, Iterable[str]] | None = None,
     rng=None,
 ) -> WithdrawalResult:
     """Re-match after reveal while preserving the maximum number of valid old edges.
 
-    Every still-active previous edge that remains allowed receives score 1;
-    every other eligible edge receives score 0. The existing Hungarian solver
-    therefore minimizes changed giver assignments globally. It never selects
-    forbidden or self edges. Complexity is O(n^3) time and O(n^2) space for the
-    active participant count.
+    Every still-active previous edge that remains allowed receives a score
+    larger than the maximum possible sum of soft preference points. The
+    existing Hungarian solver therefore first minimizes changed giver
+    assignments globally, then maximizes soft preferences without compromising
+    that objective. It never selects forbidden or self edges. Complexity is
+    O(n^3) time and O(n^2) space for the active participant count.
     """
     return _run_withdrawal(
         participants,
@@ -136,6 +139,7 @@ def recover_after_reveal(
         preferred_givers=None,
         draw_version=draw_version,
         rng=rng,
+        recovery_preferences=preferred_givers,
     )
 
 
@@ -149,6 +153,7 @@ def _run_withdrawal(
     preferred_givers: Mapping[str, Iterable[str]] | None,
     draw_version: int,
     rng,
+    recovery_preferences: Mapping[str, Iterable[str]] | None = None,
 ) -> WithdrawalResult:
     people, forbidden = validate_constraints(participants, forbidden_pairs)
     if isinstance(draw_version, bool) or not isinstance(draw_version, int) or draw_version < 0:
@@ -165,6 +170,8 @@ def _run_withdrawal(
     # out preferences that mention someone who withdrew.
     if preferred_givers is not None:
         score_preferences(people, preferred_givers)
+    if recovery_preferences is not None:
+        score_preferences(people, recovery_preferences)
 
     if scenario == "before_draw" and previous_assignment is not None:
         raise MatchingError("A before-draw withdrawal cannot have a previous assignment.")
@@ -183,7 +190,10 @@ def _run_withdrawal(
         for giver, recipient in forbidden
         if giver in active_set and recipient in active_set
     ]
-    active_preferences = _filter_preferences(preferred_givers, active_set)
+    active_preferences = _filter_preferences(
+        recovery_preferences if scenario == "already_revealed" else preferred_givers,
+        active_set,
+    )
 
     if scenario == "already_revealed":
         assert previous_assignment is not None
@@ -192,18 +202,21 @@ def _run_withdrawal(
             for giver, recipients in build_candidate_graph(active, active_forbidden).items()
             for recipient in recipients
         }
-        preservation_preferences: dict[str, list[str]] = {}
+        preservation_scores: dict[tuple[str, str], int] = {}
         for giver, recipient in previous_assignment.items():
             edge = (giver, recipient)
             if giver in active_set and recipient in active_set and edge in allowed_edges:
-                preservation_preferences.setdefault(recipient, []).append(giver)
-        # Supplying the synthetic preference map invokes the existing maximum-
-        # weight solver. Real user preferences are intentionally secondary here.
+                # One preserved assignment outweighs every possible soft
+                # preference point (at most one per active receiver).
+                preservation_scores[edge] = len(active) + 1
+        # The existing maximum-weight solver prioritizes preservation weights;
+        # real user preferences are the lower-priority score.
         assignment = generate_assignment(
             active,
             active_forbidden,
             rng=rng,
-            preferred_givers=preservation_preferences,
+            preferred_givers=active_preferences,
+            edge_scores=preservation_scores,
         )
     else:
         assignment = generate_assignment(

@@ -93,7 +93,7 @@ class SettingsService:
         )
 
     def matching_inputs(
-        self, event_id: str
+        self, event_id: str, *, allow_non_open_event: bool = False
     ) -> tuple[list[tuple[str, str]], dict[str, list[str]]]:
         """Aggregate private event settings into the existing matcher input shapes.
 
@@ -102,7 +102,10 @@ class SettingsService:
         the matcher convention receiver -> preferred givers. The matcher graph
         applies hard edges independently, so a preference never re-enables one.
         """
-        self._get_open_event(event_id)
+        if allow_non_open_event:
+            self._events.get_event(event_id)
+        else:
+            self._get_open_event(event_id)
         active_ids = {
             participant.participant_id
             for participant in self._participants.list_by_event(event_id)

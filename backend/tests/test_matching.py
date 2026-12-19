@@ -24,6 +24,19 @@ def test_generates_valid_cycle_and_is_repeatable_with_seed():
     validate_assignment(people, first)
 
 
+def test_weighted_preservation_edges_take_priority_then_soft_preferences_break_ties():
+    assignment = generate_assignment(
+        ["A", "B", "C", "D"],
+        preferred_givers={"A": ["D"]},
+        edge_scores={("A", "B"): 5, ("C", "D"): 5},
+        rng=random.Random(17),
+    )
+
+    assert assignment["A"] == "B"
+    assert assignment["C"] == "D"
+    assert assignment["D"] == "A"
+
+
 def test_finds_matching_that_requires_reassigning_an_earlier_choice():
     # A can only give to B; B can give to A or C; C can give to A or B.
     # The augmenting path must move the first choice to complete the draw.

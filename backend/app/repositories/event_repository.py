@@ -22,6 +22,10 @@ class EventRepository(Protocol):
         self, event_id: str, draw_version: int
     ) -> EventResponse | None: ...
 
+    def advance_after_recovery(
+        self, event_id: str, expected_draw_version: int, expected_status: str
+    ) -> EventResponse | None: ...
+
 
 class InMemoryEventRepository:
     """Temporary process-local storage; records disappear when the process stops."""
@@ -76,5 +80,23 @@ class InMemoryEventRepository:
         ):
             return None
         updated = event.model_copy(update={"status": "revealed"})
+        self._events[event_id] = updated
+        return updated
+
+    def advance_after_recovery(
+        self, event_id: str, expected_draw_version: int, expected_status: str
+    ) -> EventResponse | None:
+        """Advance the latest draw while retaining its reveal state."""
+        event = self._events.get(event_id)
+        if (
+            event is None
+            or expected_status not in {"drawn", "revealed"}
+            or event.status != expected_status
+            or event.draw_version != expected_draw_version
+        ):
+            return None
+        updated = event.model_copy(
+            update={"draw_version": expected_draw_version + 1}
+        )
         self._events[event_id] = updated
         return updated

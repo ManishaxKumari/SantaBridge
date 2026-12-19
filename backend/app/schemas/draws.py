@@ -56,3 +56,26 @@ class AssignmentResponse(BaseModel):
     event_id: str
     draw_version: int = Field(ge=1)
     recipient: AssignedRecipient
+
+
+class RecoveryResponse(BaseModel):
+    """Safe recovery metadata; assignment mappings and recipient names are absent."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    event_id: str
+    participant_id: str
+    participant_status: Literal["withdrawn"] = "withdrawn"
+    scenario: Literal["drawn_unrevealed", "already_revealed"]
+    previous_draw_version: int = Field(ge=1)
+    draw_version: int = Field(ge=2)
+    superseded_draw_version: int = Field(ge=1)
+    active_participant_ids: list[str]
+    active_participant_count: int = Field(ge=2)
+    preserved_assignment_count: int = Field(ge=0)
+    changed_assignment_count: int = Field(ge=0)
+    changed_assignment_participant_ids: list[str]
+    affected_participant_ids: list[str]
+    notification_recipient_ids: list[str]
+    previous_assignments_were_revealed: bool
+    previously_disclosed_assignments_cannot_be_undone: bool

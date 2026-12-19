@@ -15,14 +15,15 @@ def generate_assignment(
     *,
     rng: random.Random | None = None,
     preferred_givers: Mapping[str, Iterable[str]] | None = None,
+    edge_scores: Mapping[tuple[str, str], int] | None = None,
 ) -> dict[str, str]:
     """Generate a randomized valid draw, maximizing preferences when supplied.
 
-    Without preferences, a shuffled augmenting-path algorithm finds a perfect
-    matching in O(VE). With preferences, the Hungarian algorithm finds a
-    maximum-weight perfect matching in O(n^3). Both use only the hard-constraint
-    graph; preferences never make a forbidden or self edge eligible. The
-    Hungarian implementation is internal and has no external dependencies.
+    Without weights, a shuffled augmenting-path algorithm finds a perfect
+    matching in O(VE). With soft preferences or explicit edge scores, the
+    Hungarian algorithm finds a maximum-weight perfect matching in O(n^3).
+    Weights never make a forbidden or self edge eligible. The Hungarian
+    implementation is internal and has no external dependencies.
     """
     people, forbidden = validate_constraints(participants, forbidden_pairs)
     if len(people) < 2:
@@ -33,8 +34,22 @@ def generate_assignment(
     if any(not recipients for recipients in graph.values()):
         raise MatchingError("No valid draw exists: at least one giver has no eligible recipient.")
 
-    if preferred_givers is not None:
+    if preferred_givers is not None or edge_scores is not None:
         scores = score_preferences(people, preferred_givers)
+        if edge_scores is not None:
+            if not isinstance(edge_scores, Mapping):
+                raise MatchingError("Edge scores must be a mapping of directed pairs to weights.")
+            for edge, score in edge_scores.items():
+                if (
+                    not isinstance(edge, tuple)
+                    or len(edge) != 2
+                    or edge[0] not in set(people)
+                    or edge[1] not in set(people)
+                ):
+                    raise MatchingError(f"Invalid weighted edge {edge!r}.")
+                if isinstance(score, bool) or not isinstance(score, int) or score < 0:
+                    raise MatchingError("Edge scores must be non-negative integers.")
+                scores[edge] = scores.get(edge, 0) + score
         assignment = _maximum_weight_assignment(people, graph, scores, randomizer)
         validate_assignment(people, assignment, forbidden)
         return assignment
@@ -76,9 +91,9 @@ def _maximum_weight_assignment(
 ) -> dict[str, str]:
     """Solve the square assignment problem with the O(n^3) Hungarian algorithm.
 
-    Forbidden edges receive a penalty larger than any possible total preference
-    score. If no all-eligible perfect matching exists, the selected result must
-    use a forbidden edge and is rejected below.
+    Forbidden edges receive a penalty larger than any possible total eligible
+    edge score. If no all-eligible perfect matching exists, the selected result
+    must use a forbidden edge and is rejected below.
     """
     n = len(people)
     giver_order = list(people)
@@ -87,7 +102,7 @@ def _maximum_weight_assignment(
     randomizer.shuffle(recipient_order)
 
     allowed_edges = {(giver, recipient) for giver, recipients in graph.items() for recipient in recipients}
-    forbidden_cost = n + 1  # A valid assignment costs at most zero; one forbidden edge costs more.
+    forbidden_cost = max(scores.values(), default=0) * n + 1
     costs = [
         [
             -scores.get((giver, recipient), 0)

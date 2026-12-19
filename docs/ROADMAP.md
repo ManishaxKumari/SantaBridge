@@ -8,7 +8,7 @@ refer to code currently present, not the original project vision.
 | 1. Core matching engine | **Completed** | `constraints.py`, `graph_builder.py`, augmenting-path matching and `validator.py`; tests in `test_matching.py` | None |
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
-| 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, and own-assignment APIs are implemented; post-draw recovery remains | Phases 1-3 |
+| 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, own-assignment, and post-draw recovery APIs are implemented | Phases 1-3 |
 | 5. Database and persistence | **In Progress (temporary repositories only)** | Event, participant, wishlist, settings, and draw repositories are process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
 | 6. Authentication, security, notifications | **Not Started** | API design documents Cognito and privacy rules; no auth or delivery code | Phases 4–5; resolve access policies |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
@@ -73,22 +73,25 @@ routes. Draw generation uses active participants and stored settings,
 independently validates the assignment, and returns metadata only. Reveal
 validates the latest draw and active roster before transitioning event state;
 repeated reveal is idempotent. Assignment retrieval returns only the current
-user's recipient. These routes use development identity and in-memory
-repositories. Self-withdrawal is supported before draw only; post-draw recovery
-is not connected to API state. `backend/API_DESIGN.md` documents the contract
-and remaining limitations.
+user's recipient. Withdrawal delegates to the pure recovery functions for
+pre-reveal rematching and post-reveal minimum-change recovery. It preserves old
+draw records, marks versions superseded, advances event state/version, excludes
+withdrawn participants, and returns safe change and notification-candidate IDs.
+Repeated post-draw requests replay stored metadata instead of making another
+draw. All routes use development identity and in-memory repositories.
+`backend/API_DESIGN.md` documents the contract and remaining limitations.
 
-**Remaining:** derive identity from verified authentication; implement
-state-aware withdrawal orchestration; extend structured error handling and
-integration tests.
+**Remaining:** derive identity from verified authentication; replace in-memory
+state with durable atomic persistence; extend structured errors and integration
+tests.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
 ## Phase 5 - Database and persistence - In Progress (temporary in-memory repositories)
 
 **Evidence:** process-local `InMemoryEventRepository`,
-`InMemoryParticipantRepository`, `InMemoryWishlistRepository`, and
-`InMemorySettingsRepository` and `InMemoryDrawRepository` exist. There is
+`InMemoryParticipantRepository`, `InMemoryWishlistRepository`,
+`InMemorySettingsRepository`, and `InMemoryDrawRepository` exist. There is
 no durable database client, migration, or finalized schema. Data disappears
 when the server process stops; other entities remain proposed only.
 
@@ -125,7 +128,8 @@ assignment update handling after recovery. Confirm UI framework and auth flow.
 ## Phase 8 — Testing and deployment — In Progress for unit and API tests; Not Started for system testing and deployment
 
 **Evidence:** matching and recovery tests plus health, event, participant,
-wishlist, preference/restriction, draw, reveal, and assignment API tests exist.
+wishlist, preference/restriction, draw, reveal, assignment, and withdrawal
+recovery API tests exist.
 The repository has no integration/E2E/security suite, deployment
 templates, monitoring, or cloud configuration. Run the complete suite after
 changes and use its current result rather than older recorded counts.
@@ -151,8 +155,8 @@ Add operational logging and monitoring with sensitive data redacted.
   identity. It is forgeable and does not provide production authorization.
 - All API repositories are process-local in-memory stores; state disappears on
   restart and there are no persistence transactions or multi-worker guarantees.
-- Reveal and assignment retrieval are exposed, but the current withdrawal API
-  still rejects post-draw withdrawals.
+- Post-draw withdrawal/recovery is exposed, but persistence is process-local
+  and does not provide a durable cross-repository transaction.
 - The development `user_id` on assignment retrieval is forgeable. The endpoint
   has no arbitrary participant selector, but verified authentication is needed
   to ensure a caller cannot claim another participant's identity.
@@ -160,7 +164,9 @@ Add operational logging and monitoring with sensitive data redacted.
   It has no durable transaction or multi-worker atomicity guarantee.
 - Full assignment maps are returned to the trusted caller of the pure matcher
   and recovery functions; API/service boundaries must prevent broad disclosure.
-- Recovery metadata is descriptive only; it does not enforce version access.
+- Recovery metadata is descriptive. The current in-memory draw service also
+  enforces latest-version retrieval within one process, but this is not durable
+  or safe across multiple workers.
 - Preference weights are equal and binary, and tie shuffling is not uniform
   sampling over optimal draws.
 - No performance benchmarks, integration tests, security tests, or deployment

@@ -47,6 +47,7 @@ class ParticipantWithdrawalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     user_id: str = Field(min_length=1, max_length=128)
+    expected_draw_version: int | None = Field(default=None, ge=0)
 
     @field_validator("user_id")
     @classmethod
