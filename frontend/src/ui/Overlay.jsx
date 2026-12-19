@@ -304,7 +304,7 @@ export default function Overlay({ ready }) {
             <i className="lg-gold" /> Secret assignment
           </li>
           <li>
-            <i className="lg-red" /> Off-limits: Rahul ↛ Priya
+            <i className="lg-red" /> Off-limits: Rahul cannot gift priya
           </li>
         </ul>
       </section>
