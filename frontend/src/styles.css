@@ -305,11 +305,11 @@ button {
 }
 .mask {
   display: inline-block;
-  margin-right: 0.24em;
   overflow: hidden;
   vertical-align: top;
-  padding-bottom: 0.08em;
-  margin-bottom: -0.08em;
+  /* Room for Emilys Candy's deep descenders (g, p) and the hearts on i. */
+  padding: 0.14em 0.04em 0.3em;
+  margin: -0.14em calc(0.24em - 0.04em) -0.3em -0.04em;
 }
 .word {
   display: inline-block;
@@ -434,11 +434,30 @@ button {
   bottom: 110px;
   max-width: min(560px, 60vw);
 }
+/* III–V: the title stays on one line and scales with the screen. */
+.display-line {
+  white-space: nowrap;
+  text-wrap: nowrap;
+}
+.ch-3 {
+  max-width: min(760px, 46vw);
+}
+.ch-3 .display-line {
+  font-size: clamp(40px, 4.6vw, 92px);
+}
 .ch-4 {
-  max-width: min(440px, 33vw);
+  max-width: min(720px, 40vw);
 }
 .ch-5 {
-  max-width: min(420px, 32vw);
+  max-width: min(720px, 39vw);
+}
+.ch-4 .display-line,
+.ch-5 .display-line {
+  font-size: clamp(34px, 3.95vw, 84px);
+}
+.ch-4 .body,
+.ch-5 .body {
+  max-width: 36ch;
 }
 .ch-2::before {
   content: '';
@@ -796,6 +815,13 @@ button {
   .ch-4 .body,
   .ch-5 .body {
     max-width: none;
+  }
+  .ch-3 .display-line {
+    font-size: min(64px, calc((100vw - 2 * var(--pad)) / 7.6));
+  }
+  .ch-4 .display-line,
+  .ch-5 .display-line {
+    font-size: min(64px, calc((100vw - 2 * var(--pad)) / 8.7));
   }
   .dots {
     display: none;
