@@ -68,9 +68,10 @@ Lightformers. Nothing is downloaded at runtime except Google Fonts.
 | --- | --- |
 | `/login` | Redirect to Cognito managed login; email OTP is entered on Cognito's page |
 | `/create` | Create an exchange (name, budget, deadlines); you join as organizer |
-| `/join`, `/join/:eventId` | Enter a code or open an invite link and join |
-| `/events` | Your exchanges |
-| `/events/:eventId` | Dashboard: wishlist, private preferences and restrictions, draw and reveal (organizer), unwrap your assignment, drop out with minimum-change recovery |
+| `/join`, `/join#<code>` | Enter an invitation code or open an invite link, preview the event and join |
+| `/join/:eventId` | Links from before invitation codes; explains that a new link is needed |
+| `/events` | Your exchanges and your role in each (`GET /events/me`) |
+| `/events/:eventId` | Dashboard: invite links (organizer: create, share, revoke), wishlist, private preferences and restrictions, draw and reveal (organizer), unwrap your assignment, drop out with minimum-change recovery |
 
 Code lives in `src/app` (OIDC configuration, authenticated API client, identity
 view, shell, shared UI, dashboard panels in `src/app/event`) and `src/pages`.
@@ -80,10 +81,15 @@ view, shell, shared UI, dashboard panels in `src/app/event`) and `src/pages`.
 - **Authentication is integrated but needs a full live browser check.** The
   SPA uses authorization code + PKCE, keeps OIDC user state in session storage,
   and sends the Cognito access token to FastAPI. The backend verifies signature,
-  issuer, expiry, token use, and app client. UI membership labels are cached in
-  localStorage by Cognito `sub`; these labels are not authorization evidence.
+  issuer, expiry, token use, and app client. Events and
+  roles always come from the API and are not cached.
   Email OTP is handled by Cognito managed login. The backend's SMS OTP APIs
   remain available, but the frontend currently uses the hosted login page.
+- **Invitation codes are shown once.** The API returns a code only when it is
+  created and has no route to list invitations. The app holds codes in memory
+  until the page reloads, and keeps only invitation IDs and expiry times in
+  localStorage so the organizer can still revoke from the same browser. Codes
+  travel in the URL fragment, which is never sent to the web host.
 - **Local data is in memory** unless `STORAGE_BACKEND=dynamodb` is set for the
   backend; the deployed Lambda always uses DynamoDB.
 - **Recipient's wishlist:** after the reveal, the gift card shows the wishlist

@@ -3,14 +3,16 @@ import { useAuth } from 'react-oidc-context'
 
 // Cognito's immutable subject is the only client identity. The local cache below
 // stores presentation conveniences only; it is never used for authorization.
+// Events and roles are never cached: they come from GET /events/me.
 const KEY = 'santabridge.ui.v1'
-const empty = { memberships: {}, organized: [], seen: {} }
 
 function load() {
   try {
-    return { ...empty, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    // Picking keys drops the event lists that older versions stored here.
+    const { seen = {}, invitations = {} } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return { seen, invitations }
   } catch {
-    return { ...empty }
+    return { seen: {}, invitations: {} }
   }
 }
 
@@ -41,28 +43,34 @@ export function useIdentity() {
 
 export const activeProfile = (s) => s?.profiles?.find((p) => p.userId === s.activeUserId) ?? null
 
-export function rememberMembership(userId, membership) {
-  const state = load()
-  const list = (state.memberships[userId] ?? []).filter((m) => m.eventId !== membership.eventId)
-  save({ ...state, memberships: { ...state.memberships, [userId]: [membership, ...list] } })
+// The API has no "list invitations" route and returns a code only once. Keep the
+// invitation IDs so the organizer can still revoke after a reload, but hold the
+// secret codes in memory only.
+const codes = new Map()
+const inviteKey = (eventId, userId) => `${eventId}:${userId}`
+
+/** Unexpired invitations this person created in this browser. */
+export const invitationsFor = (s, eventId, userId) =>
+  (s?.invitations?.[inviteKey(eventId, userId)] ?? []).filter((i) => new Date(i.expiresAt) > new Date())
+
+export const heldCode = (invitationId) => codes.get(invitationId) ?? null
+
+function saveInvitations(state, eventId, userId, list) {
+  save({ ...state, invitations: { ...state.invitations, [inviteKey(eventId, userId)]: list } })
 }
 
-export function forgetMembership(userId, eventId) {
+export function rememberInvitation(eventId, userId, invitation) {
+  codes.set(invitation.invitation_id, invitation.code)
   const state = load()
-  const list = (state.memberships[userId] ?? []).filter((m) => m.eventId !== eventId)
-  save({ ...state, memberships: { ...state.memberships, [userId]: list } })
+  const entry = { invitationId: invitation.invitation_id, expiresAt: invitation.expires_at }
+  saveInvitations(state, eventId, userId, [entry, ...invitationsFor(state, eventId, userId)])
 }
 
-export const membershipFor = (s, userId, eventId) =>
-  (s?.memberships?.[userId] ?? []).find((m) => m.eventId === eventId) ?? null
-
-export function rememberOrganized(eventId, userId) {
+export function forgetInvitation(eventId, userId, invitationId) {
+  codes.delete(invitationId)
   const state = load()
-  if (!isOrganizer(state, eventId, userId)) save({ ...state, organized: [{ eventId, userId }, ...state.organized] })
+  saveInvitations(state, eventId, userId, invitationsFor(state, eventId, userId).filter((i) => i.invitationId !== invitationId))
 }
-
-export const isOrganizer = (s, eventId, userId) =>
-  !!userId && (s?.organized ?? []).some((o) => o.eventId === eventId && o.userId === userId)
 
 export function rememberSeen(eventId, userId, value) {
   const state = load()

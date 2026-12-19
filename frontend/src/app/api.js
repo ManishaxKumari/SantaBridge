@@ -12,6 +12,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Retry-After is in seconds, and unreadable cross-origin unless CORS exposes it. */
+function rateLimitError(code, retryAfter) {
+  const seconds = Number(retryAfter)
+  let wait = 'in a little while'
+  if (seconds > 0) {
+    const n = seconds < 60 ? seconds : Math.ceil(seconds / 60)
+    wait = `in ${n} ${seconds < 60 ? 'second' : 'minute'}${n === 1 ? '' : 's'}`
+  }
+  return new ApiError(429, code ?? 'rate_limited', `Too many attempts. Try again ${wait}.`)
+}
+
 /** FastAPI errors arrive as a string, {code, message}, or a validation array. */
 function parseError(status, body) {
   const d = body?.detail
@@ -52,6 +63,7 @@ async function request(method, path, { body, query } = {}) {
   if (!res.ok) {
     // The Vite proxy answers 500/502/504 with an empty body when the backend is down.
     if (res.status >= 500 && !data) throw new ApiError(res.status, 'network', 'Can’t reach the SantaBridge server. Start the backend on port 8000.')
+    if (res.status === 429) throw rateLimitError(data?.detail?.code, res.headers.get('Retry-After'))
     throw parseError(res.status, data)
   }
   return data
@@ -59,11 +71,20 @@ async function request(method, path, { body, query } = {}) {
 
 export const api = {
   myIdentity: () => request('GET', '/auth/me'),
+  /** Every event the signed-in person organizes or has joined, with their role. */
+  myEvents: () => request('GET', '/events/me').then((r) => r.items),
   createEvent: (payload) => request('POST', '/events', { body: payload }),
   getEvent: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}`),
-  getInvitePreview: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/invite`),
-  join: (eventId, _userId, displayName) =>
-    request('POST', `/events/${encodeURIComponent(eventId)}/join`, { body: { display_name: displayName } }),
+
+  /** Organizer only. This response is the only time the server returns the code. */
+  createInvitation: (eventId, expiresInHours = 168) =>
+    request('POST', `/events/${encodeURIComponent(eventId)}/invitations`, { body: { expires_in_hours: expiresInHours } }),
+  revokeInvitation: (eventId, invitationId) =>
+    request('DELETE', `/events/${encodeURIComponent(eventId)}/invitations/${encodeURIComponent(invitationId)}`),
+  resolveInvitation: (code) => request('POST', '/invitations/resolve', { body: { code } }),
+  join: (eventId, code, displayName) =>
+    request('POST', `/events/${encodeURIComponent(eventId)}/join`, { body: { code, display_name: displayName } }),
+
   participants: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/participants`),
   withdraw: (eventId, _userId, expectedDrawVersion) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/participants/me/withdraw`, {
