@@ -5,8 +5,11 @@
   --ivory: #fff0d9;
   --gold: #d8b477;
   --wine: #1d080d;
-  --serif: 'Cormorant Garamond', 'Bodoni Moda', Georgia, serif;
-  --didone: 'Bodoni Moda', 'Cormorant Garamond', Georgia, serif;
+  /* Hero title only */
+  --snow: 'Snowburst One', 'Emilys Candy', Georgia, serif;
+  /* Every other display face: headings, numerals, names */
+  --serif: 'Emilys Candy', Georgia, serif;
+  --didone: 'Emilys Candy', Georgia, serif;
   --sans: 'Manrope', 'Inter', system-ui, sans-serif;
   --ease: cubic-bezier(0.19, 1, 0.22, 1);
   --pad: clamp(20px, 3.2vw, 48px);
@@ -35,6 +38,7 @@ html.lenis body {
 body {
   margin: 0;
   font-family: var(--sans);
+  font-synthesis: none;
   font-size: 15px;
   line-height: 1.6;
   overflow-x: hidden;
@@ -118,11 +122,11 @@ button {
 .hero-title {
   display: flex;
   white-space: nowrap;
-  font-family: var(--serif);
-  font-weight: 300;
-  font-size: clamp(64px, 13.6vw, 260px);
-  line-height: 0.78;
-  letter-spacing: -0.01em;
+  font-family: var(--snow);
+  font-weight: 400;
+  font-size: clamp(48px, 11vw, 220px);
+  line-height: 1;
+  letter-spacing: 0;
   transform-origin: 50% 30%;
   will-change: transform, opacity;
 }
@@ -133,7 +137,6 @@ button {
 }
 .hero-letter {
   display: inline-block;
-  transform: scaleY(1.42);
   transform-origin: 50% 0;
   background: linear-gradient(180deg, #fff8ec 0%, #f6e2c3 55%, #d8b477 100%);
   -webkit-background-clip: text;

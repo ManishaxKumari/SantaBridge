@@ -1,9 +1,9 @@
 import { useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { Sparkles } from '@react-three/drei'
 import * as THREE from 'three'
 import { scroll } from '../scroll.js'
-import { clamp, dotTexture, easeOut, glowTexture, isMobile, keyframes, rng, seg, starShape } from './util.js'
+import { clamp, dotTexture, easeInOut, easeOut, glowTexture, isMobile, keyframes, rng, seg, starShape } from './util.js'
 
 /** Globe placement per chapter: [x, y, z, scale, rotationY]. */
 const GLOBE = [
@@ -11,11 +11,26 @@ const GLOBE = [
   [1.25, -0.35, 0, 1, -0.35],
   [0, -0.3, 0, 1, 0],
   [-3.4, -0.7, -3.5, 0.85, 0.35],
-  [0, -0.9, -13, 0.8, 0.55],
-  [0, -0.9, -13, 0.8, 0.75],
+  // IV and V: small, beside the match ring (opposite the copy), never behind it.
+  [3.5, -1.3, 0, 0.42, -0.35],
+  [-3.45, -1.3, 0, 0.42, 0.35],
   [-6.4, -0.4, -11, 0.7, 0.65],
   [0, -0.45, 0, 1, 0],
 ]
+
+/** Narrow screens: copy sits under the ring, so the globe steps out of the way. */
+const GLOBE_NARROW = GLOBE.map((g) => [...g])
+GLOBE_NARROW[3] = [-1.7, 1.35, -3.5, 0.62, 0.35]
+GLOBE_NARROW[4] = [2.55, -2.25, 0, 0.32, -0.35]
+GLOBE_NARROW[5] = [2.55, -2.25, 0, 0.32, -0.35]
+GLOBE_NARROW[6] = [-9.5, -0.4, -11, 0.7, 0.65]
+/** Phones: no room beside the ring, so the globe waits out of frame. */
+const GLOBE_PHONE = GLOBE_NARROW.map((g) => [...g])
+GLOBE_PHONE[4] = [3.5, 10, -10, 0.3, -0.35]
+GLOBE_PHONE[5] = [3.5, 10, -10, 0.3, -0.35]
+
+/** 0 at each chapter, 1 mid-transition (same easing as keyframes()). */
+const transit = (k) => Math.sin(Math.PI * easeInOut(seg(k - Math.floor(k), 0.18, 0.82)))
 
 const R = 1.6 // glass radius
 const MOUND_R = 1.08
@@ -514,6 +529,7 @@ function RevealGift() {
 export default function SnowGlobe() {
   const m = useMaterials()
   const group = useRef()
+  const width = useThree((st) => st.size.width)
   const presents = useMemo(
     () =>
       [
@@ -530,7 +546,12 @@ export default function SnowGlobe() {
   useFrame(({ clock }) => {
     const g = group.current
     if (!g) return
-    const [x, y, z, s, ry] = keyframes(scroll.ks, GLOBE)
+    const [x, y, z0, s0, ry] = keyframes(scroll.ks, width < 600 ? GLOBE_PHONE : width < 900 ? GLOBE_NARROW : GLOBE)
+    // Between III→IV→V the globe swaps sides: sink it far back and shrink it
+    // mid-move so it never sweeps through the match ring.
+    const dip = scroll.ks > 3 && scroll.ks < 5 ? transit(scroll.ks) : 0
+    const z = z0 - dip * 10
+    const s = s0 * (1 - dip * 0.45)
     const t = clock.elapsedTime
     const inside = 1 - clamp(Math.abs(scroll.ks - 2) * 1.4)
     const bob = (1 - inside) * 0.06
