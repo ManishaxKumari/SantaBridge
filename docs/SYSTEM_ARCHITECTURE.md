@@ -1,278 +1,313 @@
 # System Architecture
 
-This document separates the **implemented matching package, health route, and
-basic event management** from the **proposed application architecture**. Event
-storage is temporary and in memory. No frontend, durable database,
-authentication, AWS integration, or notifications exist in the repository today.
+This document distinguishes the **implemented local backend** from the
+**proposed complete gifting platform**. The service currently uses in-memory
+repositories and temporary client-supplied identities. DynamoDB, Cognito,
+Lambda, API Gateway, EventBridge, Amplify, a frontend, user addresses, and event
+privacy/sharing features are not implemented.
 
-## Current and proposed architecture
+See [Database Design](../DATABASE_DESIGN.md) for the proposed DynamoDB schema,
+access patterns, authorization details, transaction plan, and migration path;
+see [API Design](../backend/API_DESIGN.md) for current and proposed API
+contracts.
+
+## 1. Current and proposed architecture
 
 ```mermaid
-flowchart TD
-    subgraph Current[Implemented today]
-        Tests[Pytest matching and recovery tests] --> Matching[Python matching package]
-        FastAPI[FastAPI app] --> Health[Health route]
-        FastAPI --> EventRoutes[Event routes]
-        EventRoutes --> EventService[Event service]
-        EventService --> MemoryRepo[In-memory event repository]
-        Matching --> Constraints[Constraint validation and candidate graph]
-        Matching --> Scoring[Preference scorer]
-        Matching --> Match[Augmenting path or Hungarian matcher]
-        Matching --> Recovery[Withdrawal workflows]
-        Matching --> Validator[Independent assignment validator]
-    end
+flowchart TB
+  subgraph Implemented[Implemented local application]
+    Client[Swagger or HTTP client]
+    FastAPI[FastAPI app]
+    Routes[Health, event, participant, wishlist, settings, draw, assignment routes]
+    Services[Event, participant, wishlist, settings, draw, withdrawal services]
+    Repos[Process-local in-memory repositories]
+    Match[Pure Python matching and recovery package]
+    Tests[Pytest unit and API tests]
+    Client --> FastAPI --> Routes --> Services
+    Services --> Repos
+    Services --> Match
+    Tests --> Services
+    Tests --> Match
+  end
 
-    subgraph Proposed[Planned application architecture]
-        UI[React frontend] -->|HTTPS JSON| Routes[FastAPI route layer]
-        Auth[Amazon Cognito] -->|JWT identity| Routes
-        Routes --> Service[Service layer]
-        Service --> MatchingService[Existing matching package]
-        Service --> Repository[Persistence adapter]
-        Repository --> Database[(Database: DynamoDB proposed)]
-        Routes -->|own assignment only| UI
-        Hosting[Amplify hosting proposed] -. hosts .-> UI
-        Gateway[API Gateway proposed] -. routes .-> Routes
-        Lambda[Lambda proposed runtime] -. runs .-> Routes
-    end
+  subgraph Proposed[Proposed AWS platform; not deployed]
+    Web[Amplify-hosted client]
+    Cognito[Amazon Cognito]
+    Gateway[API Gateway]
+    Lambda[AWS Lambda / FastAPI adapter]
+    Core[(DynamoDB SantaBridgeCore)]
+    Private[(DynamoDB SantaBridgePrivate + KMS)]
+    Streams[DynamoDB Streams]
+    EB[Amazon EventBridge]
+    Notify[Notification worker]
+    Web -->|HTTPS| Gateway --> Lambda
+    Cognito -->|Verified JWT subject| Gateway
+    Lambda --> Core
+    Lambda --> Private
+    Core --> Streams --> EB --> Notify
+  end
 ```
 
-The future hosting/runtime arrows illustrate a proposed AWS direction, not a
-deployed system. The API design is documented in
-[backend/API_DESIGN.md](../backend/API_DESIGN.md).
+The AWS flow is a target architecture, not a deployment claim. EventBridge
+notification work uses a durable outbox record and stream consumer; DynamoDB
+and EventBridge do not share an atomic transaction.
 
-## Component responsibilities
+## 2. Implemented component responsibilities
 
-| Component | Status | Responsibility |
+| Component | Status | Responsibility and boundary |
 |---|---|---|
-| React frontend | Planned | Event and participant workflows; never decide assignments |
-| FastAPI health route | Implemented | Basic process liveness only |
-| Event routes | Implemented | Create and retrieve events at `/api/v1/events` |
-| Event service | Implemented | Create IDs/timestamps, retrieve events, raise missing-event error |
-| In-memory event repository | Temporary | Process-local; all events are lost at restart |
-| Authentication | Not implemented | Local event creation uses configured development identity |
-| Other business routes/services | Planned | Participants, draw, assignment, and recovery API workflows |
-| Matching package | Implemented | Build valid edges, find assignments, validate outputs, handle withdrawals |
-| Repository/database | Planned | Persist event state and versioned data with controlled access |
-| Cognito | Proposed | Identity provider; no integration yet |
-| AWS hosting/runtime | Proposed | Amplify, API Gateway, Lambda, DynamoDB; nothing deployed |
+| FastAPI application | Implemented | Registers health plus versioned business routers. Swagger is available at `/docs` locally. |
+| API routes | Implemented | Parse HTTP input, call services, serialize schemas, map errors. They do not generate assignments themselves. |
+| Services | Implemented | Event, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. They coordinate in-memory repositories and validate state/ownership using the temporary identity approach. |
+| In-memory repositories | Implemented temporarily | Event, participant, wishlist, settings/restrictions/preferences, draw history and idempotent withdrawal metadata. Data disappears at process restart; service locks do not coordinate multiple processes. |
+| Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
+| Authentication | Not implemented | Development endpoints accept or resolve forgeable `user_id` values. No Cognito JWT validation exists. |
+| User/contact profile and saved addresses | Not implemented | No user registration, phone verification, email verification, or address repository/API exists. |
+| Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
+| Durable storage / AWS | Not implemented | No DynamoDB, Lambda, API Gateway, EventBridge, or Amplify resources/configuration exist. |
+| Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
-### Frontend and backend communication (proposed)
+### Current routes and services
 
-The frontend will call versioned JSON endpoints over HTTPS. It will send user
-inputs and display service responses, but will never send or choose a complete
-assignment map. Authentication context will identify the caller. Route handlers
-will pass that identity into services; services will authorize before accessing
-private event data.
+Current API capabilities include event creation/retrieval; participant join,
+roster, and withdrawal; self-service wishlist; self-service preferences and
+restrictions; organizer draw generation/reveal; own-assignment retrieval; and
+withdrawal recovery before reveal and after reveal. The exact paths and current
+development request identity are documented in [API Design](../backend/API_DESIGN.md).
 
-### Route, service, algorithm, and persistence boundaries
+## 3. Current matching architecture
 
-- **Routes** own HTTP and Pydantic request/response serialization. They do not
-  perform matching or persistence decisions.
-- **Services** enforce event state, ownership, deadlines, draw versions, and
-  transaction boundaries. They translate user-level constraints into directed
-  participant ID pairs.
-- **Matching algorithms** are the existing pure Python functions. They do not
-  know about users, events, HTTP, or storage.
-- **Persistence** is not implemented. A future repository must support safe
-  versioned writes, assignment privacy, and preservation of revealed history.
-
-## Implemented matching architecture
-
-| Module | Current responsibility |
+| Module | Responsibility |
 |---|---|
-| `constraints.py` | Validates participant IDs and directed forbidden pairs; defines `MatchingError` |
-| `graph_builder.py` | Builds giver-to-recipient candidates after excluding self and forbidden edges |
-| `preference_scorer.py` | Converts `receiver_id -> preferred giver IDs` into sparse `(giver, receiver) -> 1` scores |
-| `matcher.py` | Uses randomized augmenting paths without preferences; uses Hungarian maximum-weight matching when preferences are supplied |
-| `validator.py` | Independently checks complete one-to-one assignments, self edges, and forbidden edges |
-| `recovery.py` | Provides the three pure withdrawal workflows and metadata |
+| `constraints.py` | Validate participant IDs and directed forbidden pairs; define `MatchingError`. |
+| `graph_builder.py` | Build permissible giver-to-recipient edges, removing self edges and forbidden pairs. |
+| `preference_scorer.py` | Convert `receiver_id -> preferred giver IDs` to positive `(giver, receiver)` edge scores. |
+| `matcher.py` | Use augmenting-path maximum matching without scores and Hungarian maximum-weight assignment when preferences/other weights apply. |
+| `validator.py` | Independently validate complete one-to-one assignments and hard restrictions. |
+| `recovery.py` | Pure before-draw, pre-reveal, and post-reveal recovery algorithms and metadata. |
 
-### Hard-constraint workflow
+With no weights, augmenting-path search is O(VE) worst case for this
+implementation. The weighted Hungarian path is O(n^3) time and O(n^2) space.
+Soft preferences are binary and equal-weight. Revealed recovery scores each
+still-valid previous assignment above soft preference edges so the objective is
+to preserve the greatest number of old assignments first, then use preferences
+as a tie-break. The matcher does not promise uniform sampling among optimal
+draws. These algorithms are already implemented and should remain independent
+of DynamoDB, HTTP, and AWS SDKs.
 
-1. `validate_constraints` checks non-empty unique string IDs and that each
-   forbidden pair refers to participants.
-2. `build_candidate_graph` creates a candidate list for each giver, excluding
-   self-edges and forbidden directed edges.
-3. Without preferences, `generate_assignment` shuffles candidates and searches
-   for a perfect matching using augmenting paths. It processes givers with fewer
-   candidates first. Worst-case time is O(VE) for this implementation.
-4. If it cannot cover all givers, it raises `MatchingError`; no partial mapping
-   is returned.
-5. `validate_assignment` independently checks the result before return.
-
-### Soft-preference workflow
-
-The input maps each receiver to preferred givers. For example,
-`{"A": ["C"]}` scores `C → A`, not `A → C`. Preferred eligible edges score 1;
-ordinary eligible edges score 0. The Hungarian algorithm solves the square
-maximum-weight assignment in O(n³) time and O(n²) space. Candidate rows/columns
-are shuffled to support seeded reproducibility and variation among ties; this
-does not promise uniform sampling over all optimal matchings. Forbidden edges
-remain excluded by the candidate graph and are rejected if selected by the
-penalty-based Hungarian formulation, which also detects impossible graphs.
-
-Scores are currently binary and equal-weight. There is no priority scale,
-fairness objective, benchmark, or proof of uniform tie distribution.
-
-### Withdrawal workflow
+## 4. Proposed application layers
 
 ```mermaid
-flowchart TD
-    Withdraw[Participant withdrawal] --> State{Draw state?}
-    State -->|No draw| Before[withdraw_before_draw]
-    State -->|Generated, unrevealed| Unrevealed[withdraw_before_reveal]
-    State -->|Already revealed| Revealed[recover_after_reveal]
-    Before --> Filter[Remove withdrawn IDs from giver and recipient sets]
-    Unrevealed --> Filter
-    Revealed --> Filter
-    Filter --> Valid[Generate and independently validate a complete matching]
-    Revealed --> Preserve[Score each still-active, still-allowed old edge as 1]
-    Preserve --> Weighted[Existing Hungarian matcher maximizes preserved old edges]
-    Weighted --> Valid
-    Valid --> Metadata[Return new assignment plus separate recovery metadata]
+flowchart LR
+  UI[Client UI] -->|HTTPS + Cognito JWT| Route[API Gateway / route adapter]
+  Route --> Schema[Pydantic validation]
+  Schema --> Service[Application service]
+  Service --> AuthZ[Identity + event authorization]
+  Service --> Domain[Existing matching package]
+  Service --> Repo[Repository protocols]
+  Repo --> Core[(Core DynamoDB table)]
+  Repo --> Vault[(Private PII table)]
 ```
 
-Before draw, the normal matcher makes the first draw. Before reveal, a fresh
-draw supersedes the old version without optimizing for retaining its pairs.
-After reveal, old edges are usable only if both endpoints remain active and
-the edge remains allowed under current hard constraints. Synthetic one-point
-preferences make the Hungarian matcher maximize the count of preserved giver
-assignments globally. Recovery is O(n³) time/O(n²) space for n active members.
+- **Frontend:** sends user inputs and displays authorized responses. It never
+  generates a draw or decides which addresses are accessible.
+- **API Gateway / route layer:** validates JWT at the edge where configured,
+  applies throttling/WAF as appropriate, parses request schemas, and returns
+  structured responses. FastAPI can remain the application interface through a
+  Lambda adapter or be replaced only after an explicit architecture decision.
+- **Identity adapter:** verifies Cognito JWT issuer, audience/client, signature,
+  expiry, and claims, then maps `sub` to an internal user ID. Services never
+  trust a body/query `user_id` in production.
+- **Service layer:** authorizes event membership, organizer actions, deadlines,
+  privacy consent, and expected versions; orchestrates repository operations;
+  calls the existing matching functions; independently validates assignments.
+- **Matching layer:** receives IDs and directed constraints, returns a mapping
+  only to trusted service code. It has no user/contact/address fields.
+- **Repository layer:** protocols define domain-oriented operations. In-memory
+  adapters remain useful for unit tests; DynamoDB adapters own key expressions,
+  conditional writes, transactions, pagination, and serialization.
+- **Persistence:** Core stores event/workflow items; Private stores contact and
+  saved-address data behind narrower IAM/KMS permissions. See database design.
+- **Notification worker:** consumes committed outbox records through Streams
+  and EventBridge, and sends generic assignment-update notices addressed by
+  participant ID. It must not include recipient names or assignment pairs.
 
-Recovery assumes a previous complete one-to-one assignment without self edges
-and a non-negative integer draw version. “Changed” counts active givers whose
-recipient changed. “Affected” includes withdrawn IDs and endpoints of changed
-old/new edges. Notification candidate IDs are active givers whose assignment
-changed. The module neither sends notifications nor persists or retains draw
-history; callers must keep history and expose only the latest version.
+## 5. Proposed logical data model
 
-## Data flow
-
-```mermaid
-sequenceDiagram
-    participant P as Participant
-    participant UI as Planned frontend
-    participant R as Planned FastAPI route
-    participant S as Planned service
-    participant M as Implemented matcher
-    participant DB as Planned persistence
-    P->>UI: Submit restrictions, preferences, wishlist
-    UI->>R: Authenticated request
-    R->>S: Validated input + caller identity
-    S->>DB: Load active roster and private inputs
-    S->>M: IDs + directed forbidden pairs + optional preferences
-    M-->>S: Full mapping or MatchingError
-    S->>DB: Persist complete version atomically
-    DB-->>S: Commit result
-    S-->>R: Safe metadata
-    R-->>UI: No full draw mapping
-    P->>R: GET own assignment
-    R->>S: Caller identity + event
-    S->>DB: Current revealed row for caller only
-    DB-->>S: One giver's assignment
-    S-->>R: Authorized response
-    R-->>P: Own recipient and permitted wishlist
-```
-
-## Proposed data model (not implemented)
-
-These logical entities restate concepts from
-[the API design](../backend/API_DESIGN.md); they are not a finalized DynamoDB
-schema or database implementation.
+These entities are planned, not implemented as persistent records:
 
 ```mermaid
 erDiagram
-    USER ||--o{ PARTICIPANT : joins
-    USER ||--o{ EVENT : organizes
-    EVENT ||--o{ PARTICIPANT : has
-    PARTICIPANT ||--|| RESTRICTIONS : submits
-    PARTICIPANT ||--|| PREFERENCES : submits
-    PARTICIPANT ||--|| WISHLIST : owns
-    EVENT ||--o{ DRAW_VERSION : versions
-    DRAW_VERSION ||--o{ ASSIGNMENT : contains
-    EVENT ||--o{ AUDIT_EVENT : records
-    PARTICIPANT ||--o{ ASSIGNMENT : giver
-    PARTICIPANT ||--o{ ASSIGNMENT : recipient
-
-    USER {
-        string user_id
-        string display_name
-    }
-    EVENT {
-        string event_id
-        string organizer_id
-        string status
-        int current_draw_version
-    }
-    PARTICIPANT {
-        string participant_id
-        string event_id
-        string user_id
-        string status
-    }
-    RESTRICTIONS {
-        string participant_id
-        list forbidden_giver_ids
-        list forbidden_recipient_ids
-    }
-    PREFERENCES {
-        string participant_id
-        list preferred_giver_ids
-    }
-    WISHLIST {
-        string participant_id
-        json items
-    }
-    DRAW_VERSION {
-        string event_id
-        int version
-        string status
-    }
-    ASSIGNMENT {
-        string event_id
-        int version
-        string giver_id
-        string recipient_id
-    }
-    AUDIT_EVENT {
-        string event_id
-        string action
-        datetime created_at
-    }
+  USER ||--o{ USER_ADDRESS : owns
+  USER ||--o{ PARTICIPANT : joins
+  USER ||--o{ EVENT : organizes
+  EVENT ||--o{ INVITATION : issues
+  EVENT ||--o{ PARTICIPANT : includes
+  PARTICIPANT ||--|| EVENT_PRIVACY : configures
+  PARTICIPANT ||--o| WISHLIST : submits
+  PARTICIPANT ||--|| SETTINGS : configures
+  EVENT ||--o{ DRAW : versions
+  DRAW ||--|{ ASSIGNMENT : contains
+  PARTICIPANT ||--o{ ASSIGNMENT : giver
+  PARTICIPANT ||--o{ ASSIGNMENT : recipient
+  PARTICIPANT ||--o{ ADDRESS_CONSENT : grants
+  EVENT ||--o{ RECOVERY_HISTORY : records
+  EVENT ||--o{ AUDIT_LOG : records
+  EVENT ||--o{ NOTIFICATION_RECORD : schedules
 ```
 
-Any database design must be derived from access patterns and privacy rules.
-Sensitive assignment rows need access controls; an organizer-facing event query
-must not expose them. Draw creation and recovery need atomic version changes,
-and revealed history must not be overwritten.
+The recommended physical layout is two DynamoDB tables:
 
-## Authentication, authorization, and versions (proposed)
+- **SantaBridgeCore:** events, invitations (digest only), membership, event
+  privacy, wishlists, settings, draw metadata, assignment rows, consent history,
+  recovery history, audit events, and notification outbox records.
+- **SantaBridgePrivate:** Cognito-subject mapping, minimum user profile/contact
+  data, and saved addresses. Stricter IAM and KMS access than Core.
 
-The API design proposes Cognito bearer JWT authentication. The service maps the
-token subject to an internal user and participant. Self-service restriction,
-preference, wishlist, withdrawal, and assignment operations must authorize
-against that mapping. Organizer actions allow event administration but do not
-grant assignment access. `/assignments/me` resolves the caller's giver row; it
-does not accept an arbitrary giver ID.
+The full item key design and access-pattern matrix are in
+[DATABASE_DESIGN.md](../DATABASE_DESIGN.md). Physical tables do not map one to
+one to the logical entities.
 
-Draw writes use expected-version checks. Only the latest eligible draw may be
-revealed, and normal retrieval reads only the latest revealed version. A
-withdrawal after reveal creates a newer version without erasing the fact that
-the prior version was revealed. These are documented rules, not implemented
-access controls.
+## 6. Privacy and authorization architecture
 
-## Validation and errors
+### Identity mapping
 
-Today, invalid matching inputs and impossible draws raise `MatchingError`; the
-validator checks returned mappings independently. The proposed API maps
-validation errors to structured HTTP responses and matching impossibility to
-`422`, without leaking assignment pairs. Persistence failures must not publish
-partial draws. Authentication, event-state checks, version conflicts, and
-authorization do not exist in the current code.
+Cognito handles registration/sign-in and OTP verification. The application
+stores no OTP. A verified token `sub` maps to one internal user record. The
+identity adapter creates a server-side principal; service methods accept that
+principal rather than an arbitrary client identity field. The current local
+`user_id` approach is only a development convenience and is not secure.
 
-## Proposed AWS direction
+### Phone-number visibility
 
-The project has discussed React, FastAPI, Amplify, Cognito, API Gateway, Lambda,
-and DynamoDB. The API design proposes Cognito JWTs and routes/service boundaries.
-Amplify hosting, API Gateway, Lambda, and DynamoDB remain candidate deployment
-components only: none is configured, deployed, or integrated in this repository.
+Phone sharing is a per-event consent separate from address consent. It defaults
+off, can be enabled only by the active participant who owns the phone, and is
+effective only for a verified number. General roster responses never contain
+phone numbers. A profile-detail service checks caller active membership, target
+active membership in the same event, verified target phone, and target event
+consent. Organizer status grants no bypass; an organizer who is also an active
+member is subject to the same check.
+
+### Delivery-address visibility
+
+Address sharing is a separate event consent, defaults off, and references a
+user-owned saved address. Only after reveal may the current active assigned
+giver retrieve it. The service rechecks the event's latest version, assignment,
+recipient membership, consent, and address ownership. It does not return the
+recipient's phone/email. Revocation blocks subsequent reads. Recovery changes
+the authorized giver because the service resolves against the new current
+assignment; an old giver loses access and a new giver gains access only while
+consent is still enabled. Previously copied address information cannot be
+recalled.
+
+### Assignment and organizer privacy
+
+Draw creation/reveal APIs return metadata only. Assignment retrieval has no
+participant selector and resolves only the caller's own giver row. Organizers
+administer the event but do not automatically receive assignments, private
+preferences, wishlists, phone numbers, or addresses. Normal read APIs expose the
+latest committed version only; historical records are never served through
+ordinary assignment routes.
+
+## 7. Draw/recovery publication and concurrency
+
+The current in-memory service uses process-local locks and rollback. This is
+not a durable transaction and cannot coordinate multiple workers.
+
+The proposed DynamoDB protocol stages immutable assignment rows under a new
+version while the event points to the old version. Matching is independently
+validated before staging. A final conditional transaction atomically switches
+the event's current version/state, changes draw metadata, marks the previous
+version superseded, and records audit/recovery/outbox metadata. Readers first
+resolve the event pointer and query only that committed version. A failed stage
+cannot replace the old pointer; incomplete staging rows are cleaned up. This
+avoids putting an arbitrarily large assignment set into DynamoDB's bounded
+transaction item count. The exact strategy and limits are detailed in
+[DATABASE_DESIGN.md](../DATABASE_DESIGN.md).
+
+Expected-version conditions prevent stale draws, duplicate reveals, and
+competing recovery commits. Membership and consent revisions protect concurrent
+updates. Durable idempotency records allow safe retry after a timeout. The
+application should not use a distributed lock when conditional state changes
+are sufficient.
+
+## 8. User-data and gifting flow
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant UI as Client
+  participant C as Cognito
+  participant API as API / service
+  participant Core as Core table
+  participant Vault as Private table
+  participant M as Matching package
+  U->>C: Register and verify mobile with OTP
+  C-->>UI: Verified identity token
+  UI->>API: Create event or join with invitation code
+  API->>Core: Store event membership and privacy defaults
+  U->>API: Set independent phone/address consent, wishlist, restrictions
+  API->>Core: Store event-scoped inputs and address ID consent
+  UI->>API: Save a personal address
+  API->>Vault: Store encrypted user-owned address
+  API->>Core: Load active roster and settings for draw
+  API->>M: IDs + constraints + preferences
+  M-->>API: Valid full matching (service-only)
+  API->>Core: Stage assignment rows, then conditionally publish version
+  U->>API: Reveal / get own assignment / request authorized address
+  API->>Core: Verify latest draw, membership, consent
+  API->>Vault: Read only the selected address after authorization
+  API-->>UI: Own recipient and explicitly consented delivery address only
+```
+
+The phone visibility endpoint and delivery endpoint are separate from the
+general roster and own-assignment responses. Address details are fetched only
+after all authorization checks and are not copied into event or assignment
+records.
+
+## 9. AWS target mapping
+
+| AWS service | Proposed responsibility | Current status |
+|---|---|---|
+| Amazon Cognito | Signup/sign-in, OTP for mobile, optional email verification, JWT identity | Not integrated |
+| API Gateway | HTTPS routing, throttling, JWT authorizer, request size limits | Not configured |
+| AWS Lambda | Run API/service code and background consumers | Not configured |
+| DynamoDB | Core workflow table and private-data table, conditional writes, Streams | Not configured |
+| AWS KMS / IAM | Encryption and least-privilege access to PII and invitation HMAC secrets | Not configured |
+| Amazon EventBridge | Route committed notification/outbox events to consumers | Not configured |
+| AWS Amplify | Host a future web client | No frontend exists |
+
+## 10. Error handling, validation, and observability
+
+Pydantic validates request shape; services validate state, membership, consent,
+and ownership; the matching validator checks every generated assignment
+independently. Database conditional failures become safe `409` conflicts,
+missing resources become non-enumerating `404` where appropriate, and
+impossible matching remains a structured client error without returning partial
+assignments. Do not leak whether a phone, address, invitation, or user record
+exists when the caller is not authorized.
+
+Use request/correlation IDs and audit actor/action/outcome, not secrets or
+payloads. Redact JWTs, invitation codes, OTPs, phone/address data, wishlist
+content, and assignment mappings from logs, traces, and error reporting. Alert
+on repeated invitation guessing, consent-denied access attempts, transaction
+conflicts, and failed outbox delivery without logging sensitive values.
+
+## 11. Migration sequence
+
+1. Approve access patterns, invitation policy, size limits, consent lifecycle,
+   and retention decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md).
+2. Extend repository protocols and unit-tested in-memory adapters for profile,
+   address, invitation, and privacy consent without putting boto3 in services.
+3. Implement and test DynamoDB repositories, IAM/KMS policies, TTL cleanup,
+   conditional writes, staging, and pointer commits in an isolated AWS account.
+4. Integrate Cognito JWT validation and subject mapping; remove client-supplied
+   identity from production request schemas.
+5. Add new sensitive APIs only after service authorization and repository
+   consistency tests exist.
+6. Deploy with alarms, backups, Streams/outbox recovery, and audit retention;
+   run privacy, concurrency, and end-to-end tests before user data is onboarded.
+
+There is no durable current dataset to backfill: all existing records are
+in-memory and disappear on process restart. Keep in-memory adapters for fast
+unit tests and local development after cloud persistence is introduced.

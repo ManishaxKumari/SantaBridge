@@ -859,6 +859,221 @@ between repository operations.
    endpoints. Return non-enumerating `404` behavior where event membership
    itself is sensitive.
 
+## 6A. Proposed user identity, invitation, and sharing APIs (not implemented)
+
+The endpoints in this section are future contracts for the expanded gifting
+platform. They do not change the current in-memory API implementation. Current
+routes still use client-supplied development `user_id` values in some request
+bodies or query parameters; they are not secure authentication. The future
+service derives the user from a verified Cognito JWT `sub` and does not accept a
+client-selected user ID for identity or authorization.
+
+### Registration and profile
+
+Amazon Cognito owns registration, credential handling, OTP delivery/verification
+for mobile, and optional email verification. The client uses Cognito SDK/hosted
+flows; SantaBridge must not accept or store OTP values. Cognito `sub` maps to
+one internal `user_id`. Store only necessary profile fields. Phone and email
+are private, encrypted contact attributes and are never returned in event roster
+or assignment responses by default.
+
+**GET/PATCH** `/api/v1/users/me`
+
+- **Purpose:** fetch or update the caller's own display name and optional email.
+- **Request:** `PATCH` accepts `{ "display_name": "Asha", "email": "..." }`;
+  email may be omitted. The user ID and verification flags are server-owned.
+- **Response:** `{ "user_id": "usr_opaque", "display_name": "Asha",
+  "email": null, "email_verified": false, "phone_verified": true }`.
+  Phone number itself is not included in this general profile response.
+- **Authorization:** verified Cognito principal only; no organizer exception and
+  no arbitrary user selector. `401` invalid/missing token, `422` invalid fields.
+
+### Saved addresses
+
+**GET/POST** `/api/v1/users/me/addresses`; **PATCH/DELETE**
+`/api/v1/users/me/addresses/{address_id}`
+
+- **Purpose:** maintain saved delivery addresses owned by the caller.
+- **Request:** `POST` accepts a label and delivery-required fields, for example
+  `{ "label": "Home", "recipient_name": "Asha", "address_lines": ["..."],
+  "locality": "...", "region": "...", "postal_code": "...",
+  "country_code": "IN" }`. `PATCH` changes those caller-owned fields.
+- **Response:** address ID, label, address fields, and timestamps. Only the
+  authenticated owner can list or retrieve them.
+- **Authorization:** verified owner only; event organizers, members, and
+  assigned givers cannot use these routes to browse a user's saved addresses.
+  `DELETE` returns `409` if the address is selected by active event consent
+  until the user revokes consent or selects a replacement. `404` for a
+  non-owned/unknown ID; `422` for invalid address fields.
+
+Do not include phone or email fields in an address response. Encrypt address
+content at rest and never log request/response bodies.
+
+### Event invitations and joining
+
+**POST** `/api/v1/events/{event_id}/invitations`
+
+- **Purpose:** create/rotate an invitation code.
+- **Request:** optional `expires_at` and `max_uses`; server generates the code.
+- **Response:** `{ "invite_id": "inv_opaque", "invitation_code": "...",
+  "expires_at": "..." }`. The raw code is returned once and is not stored.
+- **Authorization:** event organizer only. `403` non-organizer, `404` event,
+  `409` invalid event state, `422` invalid expiry/limit. Rate-limit creation.
+
+**DELETE** `/api/v1/events/{event_id}/invitations/{invite_id}` revokes that
+code. Organizer only; idempotent for an already-revoked code. It never returns
+the raw code.
+
+**POST** `/api/v1/events/{event_id}/join` (future production request)
+
+- **Request:** `{ "invitation_code": "...", "display_name": "Asha" }`.
+  Identity comes from Cognito, not request JSON. The current local-only request
+  remains `{ "user_id": "...", "display_name": "..." }` until auth/invites
+  are implemented.
+- **Response:** current `ParticipantResponse` shape; the roster response never
+  includes contact information. Membership is one record per user per event.
+- **Authorization:** valid Cognito principal plus valid event invitation;
+  invitation grants join eligibility, not identity. Event must be open, before
+  deadline, under capacity, and caller must not already be a member. Invalid
+  codes receive a non-enumerating `404` or generic `403` by policy; `409` is
+  used for duplicate/full/closed membership conditions and `410` for expiry.
+  Join and membership-count increment must commit atomically.
+
+Code strength, expiry, reuse/use-count rules, and whether invite links can be
+transferred remain product decisions. Code lookup is by stored digest, not a
+plain-text code.
+
+### Event-scoped phone sharing
+
+Phone visibility and address sharing are independent permissions. Each defaults
+to `false` per event and is controlled by the participant, not the organizer.
+
+**GET** `/api/v1/events/{event_id}/participants/me/privacy`
+
+- **Purpose:** read the caller's own event sharing settings.
+- **Response:** `{ "event_id": "evt_opaque", "phone_visible_to_members": false,
+  "share_delivery_address": false, "selected_address_id": null,
+  "revision": 1 }`.
+- **Authorization:** caller must be an active member of that event. This reveals
+  only their own settings.
+
+**PUT** `/api/v1/events/{event_id}/participants/me/privacy/phone`
+
+- **Request:** `{ "phone_visible_to_members": true }`.
+- **Response:** updated phone setting and revision; no phone value.
+- **Authorization:** caller must be the active participant whose consent is
+  being changed. Enabling requires a verified phone. `409` if identity has no
+  verified phone; `403`/`404` if caller is not an active member. Organizer
+  cannot change it for someone else.
+
+**GET** `/api/v1/events/{event_id}/participants/{participant_id}/profile`
+
+- **Purpose:** show a member's event profile and, only when allowed, their
+  verified phone number.
+- **Response:** `{ "participant_id": "par_opaque", "display_name": "Asha",
+  "phone_number": "+91..." }`; when the target has not opted in or has no
+  verified number, `phone_number` is `null` (do not expose verification state).
+- **Authorization:** caller must be an active member of the same event; target
+  must be an active participant there; target's event phone consent must be true
+  and number verified before returning the number. A roster-list call never
+  returns phone numbers. Organizer role grants no bypass; an organizer with an
+  active participant record is checked like any other member. `404` for a
+  missing/non-member target to avoid cross-event enumeration; `403` caller is
+  not an active member.
+
+### Event-scoped delivery-address consent and retrieval
+
+**PUT** `/api/v1/events/{event_id}/participants/me/privacy/delivery-address`
+
+- **Enable request:** `{ "share_delivery_address": true,
+  "selected_address_id": "addr_opaque" }`.
+- **Revoke request:** `{ "share_delivery_address": false,
+  "selected_address_id": null }`.
+- **Response:** consent state, selected address ID (visible only to its owner),
+  and revision. The address content is never included.
+- **Authorization:** caller must be the active participant who owns the event
+  membership. On enable, address must belong to that user's private address
+  list. On revoke, clear the selected address and make later reads fail. No
+  organizer or giver may change consent. `404` if address is not caller-owned;
+  `409` if event/membership state disallows changes; `422` malformed input.
+  Audit the consent transition without storing address content.
+
+**GET** `/api/v1/events/{event_id}/assignments/me/delivery-address`
+
+- **Purpose:** return the assigned recipient's currently consented delivery
+  address after reveal.
+- **Response:** `{ "event_id": "evt_opaque", "draw_version": 3,
+  "recipient": { "participant_id": "par_recipient",
+  "display_name": "Asha" }, "delivery_address": { "label": "Home",
+  "recipient_name": "Asha", "address_lines": ["..."], "locality": "...",
+  "region": "...", "postal_code": "...", "country_code": "IN" } }`.
+  No phone number, email, unrelated saved addresses, or preference data is
+  returned.
+- **Authorization:** caller must resolve from verified Cognito identity to an
+  active participant in this event. Event and latest draw must be revealed and
+  valid; only the caller's current giver assignment is read. Its recipient must
+  be active and have current event consent enabled with a selected address that
+  still belongs to that recipient. No organizer bypass. `403` caller is not an
+  active participant; `404` event/participant not found; `409` not revealed,
+  stale/inconsistent draw, withdrawn recipient, revoked consent, or unavailable
+  selected address. Use fresh transactionally consistent reads; do not cache
+  responses. Recovery automatically changes which giver may retrieve the
+  address based on the new current assignment. A previous disclosure cannot be
+  recalled.
+
+### Sensitive endpoint authorization matrix
+
+| Endpoint/data | Required principal and checks | Explicitly denied |
+|---|---|---|
+| Own profile and saved addresses | Verified Cognito `sub` maps to the owner | Other users, organizers, and event participants cannot browse them |
+| Event roster | Active member or organizer, depending on event route policy | Phone, address, wishlist, preferences/restrictions, and assignment fields |
+| Member profile phone | Active caller and active target in same event; target verified phone plus event consent | Organizer role alone, non-member, withdrawn target, target without consent |
+| Own privacy/consent update | Active membership mapped to caller; for address, selected address owned by same user | Organizer editing on behalf of participant; arbitrary participant IDs |
+| Own wishlist/settings | Active caller mapped to own event membership | Other participant's private input |
+| Own assignment | Active caller; latest revealed version; own giver row | Organizer-wide map, arbitrary participant selector, historical version |
+| Recipient delivery address | Active current giver, latest revealed assignment, active recipient, current explicit consent, recipient-owned selected address | Organizer role alone, former giver after recovery, any other event member, phone/email |
+| Draw/reveal | Organizer identity and expected event version | Assignment mapping or private participant data in response |
+
+Authorization is evaluated by backend services, never by UI hiding. Sensitive
+reads use canonical base-table records rather than eventually consistent GSI
+results. See [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) for key patterns and
+transaction rules.
+
+### Proposed Pydantic model sketches
+
+```python
+class PhoneSharingUpdate(APIModel):
+    phone_visible_to_members: bool
+
+class DeliveryAddressSharingUpdate(APIModel):
+    share_delivery_address: bool
+    selected_address_id: OpaqueId | None
+
+class EventPrivacyResponse(APIModel):
+    event_id: OpaqueId
+    phone_visible_to_members: bool
+    share_delivery_address: bool
+    selected_address_id: OpaqueId | None  # owner-facing only
+    revision: int
+
+class MemberProfileResponse(APIModel):
+    participant_id: OpaqueId
+    display_name: str
+    phone_number: str | None
+
+class UserAddressCreate(APIModel):
+    label: str
+    recipient_name: str
+    address_lines: list[str]
+    locality: str
+    region: str | None
+    postal_code: str
+    country_code: str
+```
+
+These are design sketches, not implemented Pydantic models. Address schemas
+must impose country-aware validation and maximum sizes before implementation.
+
 ## 7. Assumptions and unresolved decisions
 
 - Event roles are currently organizer and participant. There is no separate

@@ -1,0 +1,339 @@
+# DynamoDB Database Design
+
+**Status: proposed design only.** No DynamoDB client, table, migration, or AWS
+resource is implemented. The current FastAPI backend uses process-local
+in-memory repositories. See [System Architecture](docs/SYSTEM_ARCHITECTURE.md),
+[API Design](backend/API_DESIGN.md), and [Roadmap](docs/ROADMAP.md).
+
+## 1. Goals and design choice
+
+The database must support event membership, private participant inputs,
+verified identity mapping, event-scoped phone visibility, recipient-controlled
+delivery addresses, and versioned draws. It must also ensure that readers see
+either the old committed draw or the new committed draw, never a partially
+written replacement.
+
+### Single-table versus multiple-table evaluation
+
+| Option | Advantages | Risks for this product |
+|---|---|---|
+| One table for all records | Fewer tables; flexible event-centric queries; transactional writes can span entity types | A broad application role can reach all PII; harder to separate least-privilege access; one schema/index mix becomes harder to reason about; item collections and hot event partitions need care |
+| Separate table per entity | Simple entity-specific shapes and IAM boundaries | Too many tables and indexes to operate; transactions still need cross-table coordination; access patterns often require joins in application code |
+| **Two-table proposal** | Event/workflow data is queryable together; direct identifiers and saved addresses sit behind a narrower IAM/KMS boundary | Cross-table reads are service-coordinated; a transaction cannot cover both tables unless both participate in one DynamoDB transaction; requires careful repository boundaries |
+
+**Recommendation:** use two physical tables, not one table per entity.
+
+1. **SantaBridgeCore** stores event workflow and private event-scoped records.
+   It contains identity references, not phone numbers or postal addresses.
+2. **SantaBridgePrivate** stores user contact details and saved addresses. It
+   has a narrower role policy and a customer-managed KMS key with tightly
+   limited decrypt permissions.
+
+Both tables can participate in DynamoDB transactions. Application routes and
+clients receive no direct table credentials; only backend service roles access
+the tables. Separate tables reduce blast radius but are not, by themselves, an
+authorization system.
+
+## 2. Key conventions
+
+The following examples define the proposed `SantaBridgeCore` primary key as
+`PK` (partition key) and `SK` (sort key). Attributes `GSI1PK` and `GSI1SK` form
+the first secondary index; a second index is only needed if invitation lookup
+or operations reporting cannot be served by a dedicated key pattern. All IDs
+are opaque random identifiers. Timestamps use UTC ISO-8601 strings. Version
+numbers are integers.
+
+Core event rows use `PK = EVENT#{event_id}` to keep membership and workflow
+queries event-scoped. A single high-volume event can become a hot partition; use
+pagination, bounded write rates, and load tests. If event sizes or write rates
+grow beyond this pattern, shard member/assignment partitions while preserving
+the event version-pointer protocol.
+
+The `SantaBridgePrivate` table uses `PK` and `SK` as well:
+
+- User profile: `PK = USER#{user_id}`, `SK = PROFILE`.
+- Saved address: `PK = USER#{user_id}`, `SK = ADDRESS#{address_id}`.
+- Cognito mapping: `PK = COGNITO#{cognito_sub}`, `SK = USER`.
+
+### Shared row attributes
+
+`entity_type`, `schema_version`, `created_at`, and `updated_at` support
+serialization and migrations. Records should not duplicate display names,
+phone numbers, or addresses into event, draw, assignment, audit, or notification
+items. Avoid storing secrets in logs, traces, exception strings, or event
+payloads.
+
+## 3. Entity schema proposal
+
+Logical entities below may map to item types in the two tables rather than
+separate tables. Retention is a proposal that needs product and legal review.
+
+| Entity / table | PK / SK | Important attributes and relationships | Retention and deletion |
+|---|---|---|---|
+| User profile / Private | `USER#{user_id}` / `PROFILE` | `user_id`, optional `display_name`, encrypted `phone_e164`, `phone_verified_at`, optional encrypted `email`, `email_verified_at`, `cognito_sub` reference. Cognito owns credentials and OTP; app stores no OTP. | User-controlled profile update/delete; remove contact data on account deletion subject to legal retention. Keep only minimum audit references after deletion. |
+| Cognito identity mapping / Private | `COGNITO#{sub}` / `USER` | Internal `user_id`, mapping status, timestamps. Unique mapping is enforced by conditional `PutItem`; Cognito `sub` is the immutable external identity. | Retain only while account exists, except minimal security audit. Never accept a `user_id` from the client as authenticated identity. |
+| User address / Private | `USER#{user_id}` / `ADDRESS#{address_id}` | User-owned label (`Home`, `Work/Hostel`, custom), recipient name if needed, normalized address fields, country/postal code, encrypted address payload, timestamps. Address is not copied into event rows. | User can edit/delete. A referenced address cannot be deleted silently if active consent depends on it: revoke consent first or require a replacement. Retention/deletion policy needs jurisdictional review. |
+| Event / Core | `EVENT#{event_id}` / `META` | Organizer `user_id`, name, budget amount/currency, join/wishlist deadlines, `status`, `draw_version`, active participant count, optional capacity, timestamps, `schema_version`. | Organizer close/delete policy unresolved. Keep event metadata as long as event is active; delete/anonymize under approved retention policy. |
+| Event invitation / Core | `EVENT#{event_id}` / `INVITE#{invite_id}`; lookup row `INVITE#{code_digest}` / `EVENT` | Store only HMAC/SHA-256 digest of high-entropy code, `invite_id`, event, status, expiry, optional max uses/use count, created/revoked times. Lookup row points to invite item. Raw code is returned once to organizer and never stored or logged. | Expire/revoke promptly; TTL is cleanup only, not authorization. Delete lookup row on revoke/expiry. |
+| Participant / Core | `EVENT#{event_id}` / `MEMBER#{participant_id}` | Internal participant ID, `user_id`, event-scoped display name, `active`/`withdrawn`, joined/withdrawn timestamps, optional membership revision. GSI1: `USER#{user_id}` / `EVENT#{event_id}#MEMBER#{participant_id}` for a user's event memberships. | Preserve minimal historical membership for draws/audit, then anonymize/delete by retention policy. Uniqueness guard item below prevents duplicate membership. |
+| Membership uniqueness guard / Core | `EVENT#{event_id}` / `USER#{user_id}` | Participant ID and creation time. Written in the same transaction as membership. Prevents one user joining the same event twice despite GSI eventual consistency. | Delete only when membership is fully removed and no event history requires the identity link. |
+| Event privacy settings / Core | `EVENT#{event_id}` / `PRIVACY#{participant_id}` | Independent booleans `phone_visible_to_members` and `share_delivery_address`; optional `selected_address_id`; consent revision, changed time, participant ID. Defaults are both false. Only active member can update own row. | Retain consent history in audit with minimal fields; current setting can be deleted/anonymized with membership under retention policy. |
+| Wishlist / Core | `EVENT#{event_id}` / `WISHLIST#{participant_id}` | Items as bounded list or child items `WISHLIST#{participant_id}#ITEM#{item_id}`; product name, optional description, estimated user-supplied price, event currency, update time. No external Amazon data. | Delete/anonymize after event retention period; do not use as audit payload. Limit item count and size below DynamoDB 400 KB item limit. |
+| Preferences and restrictions / Core | `EVENT#{event_id}` / `SETTINGS#{participant_id}` | `preferred_giver_ids`, `forbidden_giver_ids`, `forbidden_recipient_ids`, update time, revision. IDs must be active members of the same event at write time. | Private input; delete/anonymize after event retention. Never put values in logs. |
+| Draw version / Core | `EVENT#{event_id}` / `DRAW#{version: padded}` | Version, state (`staging`, `drawn`, `revealed`, `superseded`, `failed`), active roster snapshot/hash, generation time, created by user reference, superseded version, preference/restriction snapshot hash. No assignment map. | Preserve according to event history policy; prior revealed disclosure cannot be undone. Incomplete staging rows can expire/cleanup after a short window. |
+| Assignment / Core | `EVENT#{event_id}` / `DRAW#{version}#GIVER#{participant_id}` | Exactly one recipient ID per giver per version; assignment item status is implicit from parent draw state. Restrict reads to service role. No names, address, or wishlist. | Retain version history according to approved policy; sensitive. API readers may access only latest committed revealed version and their own giver key. |
+| Address consent history / Core | `EVENT#{event_id}` / `ADDRESS-CONSENT#{participant_id}#{revision}` | Consent on/off, selected address ID (when on), actor participant/user reference, changed time, event/version context. Do not copy the address itself. Current state is in privacy row; history supports revocation audit. | Keep minimal security evidence for defined retention; avoid indefinite personal data retention. |
+| Recovery history / Core | `EVENT#{event_id}` / `RECOVERY#{operation_id}` | Withdrawn participant ID, previous/new version, scenario, preserved/changed counts, changed giver IDs, idempotency key hash, status/time. Do not store recipient names or expose mapping in response. | Retain enough for event audit and idempotent retry window; detailed duration is an open decision. |
+| Audit log / Core | `EVENT#{event_id}` / `AUDIT#{timestamp}#{audit_id}` | Actor user/participant ID, action, target entity IDs, timestamp, request/correlation ID, outcome, minimal old/new consent flags. Never include phone, address, OTP, raw invite code, wishlist text, or assignment pairs. | Define fixed retention and access review; deletion/anonymization policy must be decided. |
+| Notification record / Core | `EVENT#{event_id}` / `NOTIFICATION#{notification_id}` | Recipient participant ID, template key, event/version, idempotency key, queue state, attempt count, timestamps. No recipient name, address, assignment pair, or sensitive message body. | Delete after delivery/retry and defined audit period; operational payload must be minimal. |
+
+### Relationship summary
+
+- One user can own multiple saved addresses and join many events.
+- One event has many participant records. A participant row is the event-scoped
+  membership joining one user to one event.
+- Each participant has one current event privacy row, one current settings row,
+  and at most one current wishlist document (with bounded item children if
+  needed).
+- An event has many immutable draw versions; each version has one assignment
+  item per active giver.
+- The event `META.draw_version` is the authoritative current-version pointer.
+- Address consent is independent of phone sharing and points to a user-owned
+  saved address; it does not copy address content into event storage.
+
+## 4. Access-pattern matrix
+
+| Access pattern | Key/index strategy | Authorization and consistency |
+|---|---|---|
+| Resolve Cognito caller to internal user | Private `COGNITO#{sub}` / `USER` | Only auth/service role; strongly consistent base-table read. Missing/disabled mapping denies access. |
+| Read/update own profile | Private `USER#{user_id}` / `PROFILE` | Verified Cognito subject must map to that exact user; no arbitrary user ID selector. |
+| List/read/create/update/delete own saved addresses | Private `USER#{user_id}` with `ADDRESS#...` | Owner only. For delivery, address must also be consented for the event and selected as current. Strongly consistent direct read for authorization. |
+| Create event | Core event `META` plus invitation items | Caller is event organizer; conditional unique IDs. Return raw invitation code only once. |
+| Resolve invitation code | Core `INVITE#{digest}` / `EVENT`, then event invite row | Code is bearer secret. Validate expiry/revocation/use count and event open state. Apply rate limiting; never reveal whether arbitrary users exist. |
+| Join event / prevent duplicate membership | Event `META`, `INVITE`, `USER#{user_id}` guard, `MEMBER#{participant_id}`, privacy defaults, audit | Authenticated user plus valid invite. Conditional transaction checks open/deadline/capacity/invite; same transaction writes guard, membership, defaults, count increment, invite use, audit. |
+| List event members | Query `EVENT#{id}` with `MEMBER#` prefix | Caller must be an active event member or organizer. Return public roster fields only; do not return user IDs, phone, address, preferences, wishlist, or assignments. Phone stays hidden from this response even with consent. |
+| Read a member profile / shared phone | Direct target `MEMBER` + target `PRIVACY` + Private user profile | Caller must be an active member of the same event; target must be active; target's verified phone must exist and event phone consent must be true. Organizer has no bypass; if organizer is an active member, same peer rule applies. Use a transactionally consistent read or recheck before response. |
+| Update own phone sharing | Event `PRIVACY#{caller_participant}` | Caller must be the same active participant; only verified phone can be shown. Consent is scoped to this event and defaults false. Conditional revision prevents lost updates; audit consent change. |
+| Update own address sharing / revoke | Event privacy current row + address-consent audit item | Caller must own the active membership and selected address. `share=false` immediately revokes; `share=true` requires an owned valid address. Conditional consent revision; audit without address content. |
+| Read/write own wishlist and settings | Event `WISHLIST#participant` / `SETTINGS#participant` | Authenticated caller must map to active same-event participant; event state/deadline checks; no other participant can query by ID. Matching service reads private settings under service role. |
+| Generate/reveal draw | Event `META`, `DRAW#version`, all staged assignments | Organizer only; organizer never receives mapping. Conditional expected-version/state checks. Publish only after all assignments are staged and validated. |
+| Read own assignment | Current `EVENT META.draw_version`, active membership, latest draw state, `DRAW#v#GIVER#caller` | Caller maps to active same-event participant; event/draw must be revealed and current. Strongly consistent reads; no arbitrary giver/version. |
+| Read authorized delivery address | Current event/version, caller membership, own assignment, recipient member, recipient privacy/consent, recipient address in Private | Caller must be the active assigned giver in latest revealed version; recipient active; consent on and selected address still belongs to recipient. No organizer bypass and no phone/email returned by this endpoint. Resolve with transactionally consistent reads; do not cache. |
+| Withdraw and recover | Event current pointer, membership, current draw and settings, staged next-version assignments, recovery/audit/outbox | Caller must be the active participant withdrawing self; compare-and-swap current version and membership state. Commit new version and withdrawal together after staging; reveal state is preserved. Retry uses idempotency operation record. |
+| Review event audit / history | Event partition audit/version records | Organizer may see operational metadata only if product policy permits, never assignment pairs, private data, or address contents. Support/admin access is separately privileged and audited. |
+
+### Entity-level access and authorization map
+
+This map makes ownership and service access explicit for each logical record.
+Access is through backend repository operations; clients never receive DynamoDB
+credentials.
+
+| Entity | Read/write access pattern | Authorized actor / service |
+|---|---|---|
+| User profile | Direct profile read/update by internal user ID | Owning verified Cognito principal; auth/profile service |
+| Cognito identity mapping | Resolve Cognito `sub` to internal user ID; conditional creation/disable | Authentication service role only; never a client-selected lookup |
+| User address | Query address collection; direct address read/update/delete | Owner only for general CRUD; assignment service may read one selected address only after all event consent checks |
+| Event | Direct `META` read; conditional create, state/count/version update | Active member for permitted event detail; organizer for event configuration/draw operations; service role enforces field-level rules |
+| Invitation | Organizer creates/revokes; join service resolves digest and validates status/use | Organizer for management; join service only for token validation; raw code holder can request join but is not authenticated by code |
+| Participant | Query event roster; direct member lookup; status transitions | Event member/organizer sees roster-safe fields; owner can change own membership; draw/recovery services read roster and update status |
+| Membership guard | Conditional create during join; lookup for duplicate prevention | Join service only; not returned through APIs |
+| Event privacy settings | Owner read/update; profile/address authorization reads target consent | Participant may access/update own row; profile/address service may read target setting only to enforce consent |
+| Wishlist | Owner read/write; matching/gift view service reads only under approved assignment policy | Owner for editing and self-read only; no other participant or organizer access under the current privacy requirement |
+| Preferences/restrictions | Owner read/write; matcher service reads event settings for draw | Owner for self-service; matching service role for draw/recovery; never roster-visible |
+| Draw version | Stage, finalize, reveal, supersede, or inspect current metadata | Draw service role; organizer can request actions but receives metadata, not internal rows |
+| Assignment | Put immutable giver row; read current giver's row only | Draw service role for writes; assignment service for authorized current giver read; no organizer or arbitrary participant access |
+| Address consent history | Append on each consent change; limited audit lookup | Privacy service writes; security/audit role reads under explicit audit policy; participant may see their own current setting, not internal audit data by default |
+| Recovery history | Append operation/version/count metadata; read for idempotent retry or audit | Withdrawal service only for write/retry; audit role under policy; no assignment pairs or recipient names in API output |
+| Audit log | Append-only event record; restricted event investigation query | Service role writes; separately privileged and audited operations role reads; organizer has no automatic access to sensitive audit details |
+| Notification record | Create idempotent outbox entry; worker updates delivery state | Workflow service writes; notification worker reads/updates by recipient participant ID; no address/phone or recipient-name content |
+
+Avoid GSI reads for authorization decisions because GSIs are eventually
+consistent. Use direct keys and strongly consistent base-table or transactional
+reads. GSIs are for discovery/listing only; reauthorize from canonical records
+before returning sensitive data.
+
+## 5. Invitation-code security
+
+- Generate at least 128 bits of cryptographically secure random entropy. Encode
+  for copy/paste and show the raw code only once to the organizer.
+- Store a keyed HMAC digest (key held in Secrets Manager/KMS) or a SHA-256 digest
+  of a sufficiently high-entropy code; never store raw codes in DynamoDB, logs,
+  analytics, or notifications.
+- Accept the code in a POST body, not a URL path/query that may enter browser,
+  proxy, and access logs. Redact request bodies from logs.
+- Add expiry, revocation, optional use limits, rate limits, and abuse monitoring.
+  A code grants permission to request joining, not identity or membership by
+  itself; Cognito identity and event capacity/state are still checked.
+- Bind join to a transaction that condition-checks invite validity, event open
+  state/deadline/capacity, and absence of the membership guard.
+- Rotation creates a new code and revokes the old digest. Decide whether codes
+  are reusable, one-time, or capped before launch.
+
+## 6. Privacy and consent rules
+
+### Identity and personal data
+
+Cognito performs sign-in and OTP verification. The app must not implement or
+store OTP values. The verified Cognito `sub` maps to an internal `user_id` in a
+conditional mapping row. Prefer Cognito-managed verified phone/email claims;
+copy a phone into the private vault only if required for display or product
+needs. Encrypt phone and address fields at rest with KMS, use TLS, restrict
+decrypting roles, redact observability data, and never use phone/email as
+partition keys or public IDs.
+
+Collect a phone number because the journey requires it, but do not require email
+unless product policy changes. Email verification is optional. Address records
+should contain only delivery-required fields; validate country-specific formats
+without keeping unnecessary metadata.
+
+### Event-specific phone visibility
+
+`phone_visible_to_members` is event scoped, independent for each membership, and
+defaults to false. Only an active target participant can turn it on, and only
+when their phone is verified. The normal roster never includes phone numbers.
+An authorized profile-detail call returns the number only when the caller is an
+active member of the same event and target consent is true. Organizers receive
+no implicit bypass. If an organizer is also an active member, the same explicit
+consent and active-membership checks apply.
+
+### Event-specific delivery-address consent
+
+`share_delivery_address` is separate from phone visibility and defaults false.
+When enabled, the participant must select one of their saved addresses. Store
+the address ID in event privacy state, not the address content. The address is
+available only after the latest draw is revealed, to the active giver currently
+assigned to that recipient in that latest version. It is never available to an
+organizer merely by role, the event member list, other participants, or a
+superseded giver.
+
+Consent can be changed or revoked by the recipient at any time. Revocation
+prevents subsequent reads; address changes are reflected on future retrievals.
+On recovery, authorization is recalculated from the new assignment and current
+consent. A former giver loses access as soon as the new version commits; a new
+giver gains access only if consent remains enabled. Do not snapshot/share an
+address in a notification. Previously viewed or copied data cannot be recalled.
+
+## 7. Draw, recovery, and concurrency strategy
+
+DynamoDB `TransactWriteItems` supports atomic conditional publication but has a
+100-item transaction limit and item-size limits. Do not require all assignments
+to fit into one transaction. Use immutable staging plus a conditional version
+pointer:
+
+1. Read the event state/version and active roster. Record an operation ID and
+   expected version. Generate assignments using the existing matching package
+   and independently validate them.
+2. Write all assignment rows under the new immutable version using bounded
+   conditional `PutItem` calls (or small conditional transactions);
+   `BatchWriteItem` is unsuitable because it has no per-item conditions. The version is `staging` and is not eligible for reveal, assignment retrieval, or address retrieval.
+3. Verify expected assignment count and roster hash. If staging fails, leave the
+   old event pointer unchanged; mark/expire the staged draw for cleanup.
+4. In one transaction, conditionally update `EVENT/META` from the expected
+   status/version to the new version, transition new draw metadata to `drawn`
+   (or `revealed` for post-reveal recovery), mark the prior draw superseded,
+   persist withdrawal/recovery idempotency metadata when applicable, and append
+   audit/outbox records. Conditions protect against concurrent draw, reveal,
+   join, withdrawal, or stale retries.
+5. Readers first resolve the event's current version and state, then read only
+   assignment rows for that version. Staged and superseded rows are never
+   returned by normal routes.
+
+The final transaction is bounded because it changes metadata rows, not every
+assignment. A draw can have many assignment rows, but they become visible as a
+set only through the atomic event pointer transition. Reads must not query an
+uncommitted version. Use a durable idempotency record keyed by operation ID to
+make retries safe. Persist no complete assignment mapping in event metadata.
+
+For reveal, atomically check event version/status and update draw/event status.
+For recovery, preserve the existing behavior: before reveal, rematch then
+require another reveal; after reveal, preserve as many valid previous pairs as
+possible and keep the new version revealed. Mark the old version superseded but
+retain history. Previously disclosed information cannot be made secret again.
+
+Use optimistic concurrency (`draw_version`, membership revision, consent
+revision, and condition expressions) rather than a distributed lock. For
+membership capacity, conditionally increment active count in the join
+transaction. For event operations that cannot be resolved by a bounded
+transaction, use an operation state machine with idempotency and reconciliation;
+do not claim cross-service atomicity with EventBridge.
+
+## 8. Audit, notifications, and retention
+
+Audit records capture who did what, to which event/participant/version, when,
+and the outcome. Avoid storing assignment pairs, names of assigned recipients,
+postal addresses, phone numbers, wishlist text, raw invitation codes, or OTPs.
+Audit reads are separately authorized and themselves audited.
+
+Notification records are an outbox keyed to participant IDs, event/version,
+template key, and idempotency key. A DynamoDB Streams consumer can hand off
+committed outbox items to EventBridge; a Lambda consumer handles retries and
+delivery. The message says an assignment changed and links back to the
+authenticated app. It must not contain recipient names or assignment pairs.
+This design avoids assuming an atomic transaction between DynamoDB and
+EventBridge.
+
+Define retention periods before production. TTL may clean expired invitations,
+staging records, and delivered notification work, but TTL is asynchronous and
+must never be used as an authorization check. Version history retention must
+balance the product's audit needs with assignment privacy and data minimization.
+Account deletion requires a policy for historical event references: erase
+personal contact data, and either delete or irreversibly pseudonymize old
+membership and audit references where legally allowed.
+
+## 9. Migration from current in-memory repositories
+
+This is a future migration; no database code is part of this proposal task.
+
+1. **Freeze repository interfaces:** keep service operations expressed through
+   repository protocols, not boto3 calls. Add contracts for user identity,
+   addresses, invitations, privacy consent, draw staging, and transaction commit.
+2. **Finalize schemas and access patterns:** review this proposal, set size and
+   capacity limits, decide retention/consent behavior, and define migrations.
+3. **Build local persistence adapter:** implement DynamoDB repositories behind
+   the same service contracts. Use DynamoDB Local or isolated test tables for
+   repository integration tests; keep current in-memory adapters for unit tests.
+4. **Add Cognito identity mapping:** authenticate at API Gateway/Lambda or FastAPI
+   middleware, validate JWT issuer/audience/signature, map `sub` to internal
+   `user_id`, remove client-supplied identity from production schemas.
+5. **Backfill only if real data exists:** current data is process memory and is
+   not durable, so there is no production dataset to migrate. If pilot data is
+   introduced, export with a one-time script, validate row counts and references,
+   and never log PII or assignment content.
+6. **Shadow-read and compare:** while development remains safe, compare
+   in-memory/service results to DynamoDB in a non-production test environment.
+   Do not dual-write production data without idempotency and reconciliation.
+7. **Switch writes behind a feature flag:** deploy tables, IAM, KMS, backups,
+   alarms, and streams; switch repository binding; validate draws, recovery,
+   consent revocation, and access paths end to end.
+8. **Remove memory adapter only after verification:** retain it for unit tests
+   and local development if useful; never silently fall back to memory in a
+   deployed environment.
+
+## 10. Unresolved decisions
+
+- Are invitation codes reusable, one-use, capped, expiring, and/or revocable?
+- What are the exact event capacity, maximum roster, wishlist item, and address
+  size limits? These affect hot partitions and transaction/load behavior.
+- Which countries and address fields are supported, and may an address label be
+  edited while selected for an active event?
+- Should phone sharing require a verified phone at join time or may consent be
+  saved and become effective after verification?
+- Does phone consent stay enabled after withdrawal, or should withdrawal
+  automatically revoke it for that event?
+- Can a recipient revoke address consent after reveal? This proposal says yes,
+  immediately for future reads.
+- What happens if the selected saved address is deleted or changed during an
+  event? This proposal blocks deletion until consent is revoked or replaced.
+- Should a new giver receive an address after recovery if the recipient's
+  consent remains enabled, or should recovery require fresh consent? The
+  current proposal allows it and records a new assignment version; product
+  approval is required.
+- How long are draw assignments, consent history, recovery history, audit logs,
+  and notification records retained? What account erasure obligations apply?
+- Does the organizer count as an event member for member-profile phone access?
+  Proposal: only when they have an active participant record; role alone grants
+  nothing.
+- Do we need separate support/admin access, and what approval/audit controls
+  govern it?
+- What is the expected maximum event size and write rate? Very large rosters may
+  require sharded assignment partitions and a different pointer/staging scheme.

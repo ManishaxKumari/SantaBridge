@@ -2,61 +2,89 @@
 
 **Connecting your friends this Christmas Eve.**
 
-SantaBridge is a privacy-first Secret Santa project for groups whose members
-may live in different places. Ordinary randomizers can fail when people have
-restrictions, or leave after assignments are made. This project adds
-constraint-aware matching, soft preference optimization, and recovery after a
-withdrawal.
+SantaBridge is a privacy-minded Secret Santa application for groups whose
+members may live in different places. It generates assignments that obey
+participant restrictions, considers preferred givers, and can recover when a
+participant withdraws after a draw.
 
-## What exists today
+## The problem and our approach
 
-The repository currently implements a Python matching package with hard
-restrictions, preference-aware matching, independent assignment validation,
-and three withdrawal workflows. A small FastAPI application also provides
-health checks and basic event creation/retrieval. Event storage is temporary
-and in memory. The project does not yet have a frontend, authentication,
-durable persistence, notifications, or deployment configuration.
+Ordinary random Secret Santa generators usually assume every giver-recipient
+pair is acceptable. They can produce assignments that violate personal
+restrictions, cannot explain when restrictions make a draw impossible, and may
+leave organizers to manually repair a draw after someone withdraws.
 
-| Area | Current status | Technology / direction |
+SantaBridge represents eligible giver-recipient pairs as a bipartite graph.
+Hard restrictions remove edges from that graph. A maximum-weight matching then
+considers soft preferences without ever overriding hard restrictions. After a
+revealed draw, recovery gives priority to keeping as many still-valid prior
+assignments as possible, then considers soft preferences. Assignment retrieval
+is participant-scoped; draw creation and reveal responses do not return the
+complete assignment map.
+
+## Current implementation
+
+The backend is a local-development FastAPI application. These features are
+implemented:
+
+- Event creation and retrieval.
+- Participant join, event roster listing, and withdrawal.
+- Private wishlist submission/retrieval, including safely encoded Amazon India
+  search links. Links are search shortcuts; no product information is fetched.
+- Preferred givers, forbidden givers, and forbidden recipients.
+- Hard-constraint validation, perfect matching, soft preference scoring, and
+  independent assignment validation.
+- Draw generation, organizer reveal, and retrieval of the requesting
+  participant's assignment only.
+- Withdrawal before a draw, after an unrevealed draw, and after a revealed draw.
+  Post-draw recovery creates a new version, retains the prior draw record, and
+  returns change and notification-candidate IDs without assignment pairs.
+
+| Area | Status | Current technology or limitation |
 |---|---|---|
-| Matching engine | Implemented | Python, pure functions |
-| Backend API | `/health`, event management, and participant join/list/pre-draw withdrawal implemented | FastAPI |
-| Request models | Health, event, and participant schemas implemented; remaining business models planned | Pydantic |
-| Frontend | Not present | React and responsive UI planned |
-| Storage | Temporary in-memory event repository; data is lost on process restart | DynamoDB is a proposed AWS target; schema undecided |
-| Authentication | Not present; event routes use a temporary local organizer identity | Amazon Cognito is a proposed target |
-| Cloud | Not configured | Amplify, API Gateway, Lambda, and DynamoDB are proposed |
-| Tests | Matching, recovery, health, and event API tests present | Pytest |
+| Matching and recovery | Implemented | Python; Hungarian maximum-weight matching and independent validation |
+| HTTP API | Implemented for the features above | FastAPI and Pydantic |
+| Tests | Implemented | Pytest: matching, recovery, and API tests |
+| Storage | Temporary | Process-local in-memory repositories; data disappears on restart |
+| Authentication | Development-only identity | Client-supplied `user_id` is forgeable; not production authorization |
+| Notifications | Not implemented | Recovery returns candidate participant IDs only |
+| Frontend | Not present | React was discussed as a future option, not implemented |
+| Cloud deployment | Not configured | AWS services remain a proposed direction |
 
-## Why this project
+The in-memory recovery flow uses in-process coordination and rollback. It does
+not provide durable transactions or multi-worker guarantees. Previously
+revealed assignments cannot be made secret again, even when recovery creates a
+new current draw.
 
-A basic random draw cannot account for forbidden giver-recipient pairs, optimize
-preferred givers, or safely recover when someone leaves after a reveal. SantaBridge
-models the draw as a one-to-one matching problem: hard rules always determine
-which edges are allowed, while soft preferences only score allowed edges.
-After a revealed draw, recovery maximizes the number of still-valid old
-assignments that can remain.
-
-## Architecture at a glance
+## Architecture
 
 ```text
-Planned participant UI
-        │ HTTP / JSON
-        ▼
-Planned FastAPI routes ── auth and request validation
-        ▼
-Planned service layer ─── state, ownership, versions, persistence
-        ▼
-Implemented Python matching package
-        ▼
-Planned persistence adapter / database
+Client (no frontend implemented)
+          | HTTP / JSON
+          v
+FastAPI routes -> services -> in-memory repositories
+                       |
+                       v
+              matching and recovery package
 ```
 
-Assignment generation belongs on the backend. A future participant endpoint
-must return only the authenticated participant's assignment; organizers do
-not automatically see everyone else's assignments.
+Routes handle HTTP and response models; services enforce event and participant
+rules and coordinate repositories; the matching package remains independent of
+FastAPI and storage. The frontend must never generate assignments. For the
+current API contract, see [Backend API design](backend/API_DESIGN.md).
 
-## Repository structure
+## Technology stack
+
+| Component | Current | Planned / proposed |
+|---|---|---|
+| Backend | Python, FastAPI, Pydantic | Continue local-first development |
+| Matching | Python package, Hungarian weighted matching | Performance evaluation as scale requirements become known |
+| Frontend | None | React is a proposed option |
+| Database | In-memory repositories | DynamoDB is a proposed AWS target; schema and access patterns are not finalized |
+| Authentication | Temporary development `user_id` values | Cognito is a proposed option; identity must come from verified auth context |
+| Hosting / API | Local Uvicorn server | Amplify, API Gateway, and Lambda are proposed, not deployed |
+
+## Repository layout
 
 ```text
 .
@@ -67,87 +95,67 @@ not automatically see everyone else's assignments.
 │   └── SYSTEM_ARCHITECTURE.md
 └── backend/
     ├── API_DESIGN.md
-    ├── app/
-    │   ├── api/
-    │   │   ├── dependencies.py
-    │   │   └── routes/
-    │   │       ├── events.py
-    │   │       ├── health.py
-    │   │       └── participants.py
-    │   ├── core/config.py
-    │   ├── main.py
-    │   ├── repositories/
-    │   │   ├── event_repository.py
-    │   │   └── participant_repository.py
-    │   ├── schemas/
-    │   │   ├── events.py
-    │   │   ├── health.py
-    │   │   └── participants.py
-    │   ├── services/
-    │   │   ├── event_service.py
-    │   │   └── participant_service.py
-    │   └── matching/
-    │       ├── __init__.py
-    │       ├── constraints.py
-    │       ├── graph_builder.py
-    │       ├── matcher.py
-    │       ├── preference_scorer.py
-    │       ├── recovery.py
-    │       └── validator.py
     ├── requirements.txt
-    └── tests/
-        ├── test_events_api.py
-        ├── test_health.py
-        ├── test_matching.py
-        └── test_recovery.py
+    ├── app/
+    │   ├── api/              # Routes and dependency wiring
+    │   ├── core/             # Environment-backed application settings
+    │   ├── matching/         # Constraints, matching, scoring, validation, recovery
+    │   ├── repositories/     # In-memory data stores
+    │   ├── schemas/          # Pydantic request and response models
+    │   ├── services/         # Event, participant, wishlist, settings, draw workflows
+    │   └── main.py           # FastAPI application
+    └── tests/                # Matching, recovery, and API tests
 ```
 
-## Setup and tests
+## Setup and run locally
 
-Use Python 3.11 or newer. From the repository root:
+Use Python 3.11 or newer. From the repository root, in PowerShell:
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+```
+
+Start the API from `backend/`:
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+The health check is at `http://127.0.0.1:8000/health`; interactive Swagger UI
+is at `http://127.0.0.1:8000/docs`.
+
+Run the complete test suite from `backend/`:
+
+```powershell
 python -m pytest -q
 ```
 
-Run one module with `python -m pytest tests\test_matching.py -q` or
-`python -m pytest tests\test_recovery.py -q`, while `backend/` is the working
-directory so Python can import the `app` package.
+The default local organizer identity is `local-organizer`; it can be changed
+with `APP_DEV_ORGANIZER_ID`. Participant endpoints currently accept
+client-supplied `user_id` values as a development convenience. Do not expose
+this setup as a shared or production service. All repositories are in memory,
+so restarting the server clears events, participants, settings, wishlists, and
+draw history.
 
-Start the local development server from `backend/` with
-`uvicorn app.main:app --reload`. The health endpoint is available at
-`http://127.0.0.1:8000/health`; Swagger UI is at `http://127.0.0.1:8000/docs`.
-Event data currently exists only in process memory and disappears when the
-server restarts. Authentication is not implemented: event creation uses the
-temporary organizer ID from `APP_DEV_ORGANIZER_ID` (default
-`local-organizer`). Do not use this setup in a deployed or shared environment.
-Participant join, roster-list, and before-draw withdrawal endpoints are
-implemented. The development API accepts a client-supplied `user_id`; this is
-not authentication and must be replaced by identity derived from verified auth
-context. Post-draw withdrawal is rejected until assignment persistence and
-service orchestration can safely invoke recovery.
+## Documentation
 
-## Developer documentation
-
-- [Project overview](docs/PROJECT_OVERVIEW.md) — vision, user journey, and
+- [Project overview](docs/PROJECT_OVERVIEW.md) — motivation, user journey, and
   functional rules.
-- [System architecture](docs/SYSTEM_ARCHITECTURE.md) — implemented matching
-  design and proposed application architecture.
-- [Development roadmap](docs/ROADMAP.md) — phase status, evidence,
-  dependencies, and next work.
-- [Backend API design](backend/API_DESIGN.md) — proposed routes, schemas,
-  authorization, and service integration.
+- [System architecture](docs/SYSTEM_ARCHITECTURE.md) — current implementation
+  and proposed architecture.
+- [Roadmap](docs/ROADMAP.md) — implementation status, evidence, and next work.
+- [Backend API design](backend/API_DESIGN.md) — routes, request/response
+  contracts, security rules, and service behavior.
+- [Database design](DATABASE_DESIGN.md) - proposed DynamoDB entities, keys,
+  access patterns, privacy rules, transaction strategy, and migration plan.
 
 ## Contributing
 
 Before changing code, read the overview, architecture, roadmap, and API design.
-Keep matching algorithms independent of HTTP and storage. Preserve the hard
-constraints, assignment privacy, and current API design decisions unless the
-team explicitly revises them. Add or update tests for behavior changes and run
-the complete Pytest suite from `backend/`. In reviews, distinguish working code
-from proposed architecture and identify any new assumptions.
-# SantaBridge
+Keep matching and recovery logic independent from HTTP and storage. Preserve
+hard restrictions and participant-level assignment privacy. Add or update tests
+for behavior changes and run the complete Pytest suite from `backend/`. Clearly
+label planned behavior and document assumptions or limitations.

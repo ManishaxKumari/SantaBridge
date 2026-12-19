@@ -9,8 +9,8 @@ refer to code currently present, not the original project vision.
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, own-assignment, and post-draw recovery APIs are implemented | Phases 1-3 |
-| 5. Database and persistence | **In Progress (temporary repositories only)** | Event, participant, wishlist, settings, and draw repositories are process-local memory; no durable persistence or finalized schema | Phase 4 service access patterns |
-| 6. Authentication, security, notifications | **Not Started** | API design documents Cognito and privacy rules; no auth or delivery code | Phases 4–5; resolve access policies |
+| 5. Database and persistence | **Design drafted; implementation not started** | `DATABASE_DESIGN.md` proposes Core and Private DynamoDB tables, access patterns, staging/publish transactions, and migration; all current repositories remain in-memory | Phase 4 service boundaries and product decisions |
+| 6. Authentication, security, notifications | **Design drafted; implementation not started** | Cognito identity mapping, event-scoped phone/address consent rules, and notification outbox are specified in API/database design; no integrations exist | Phases 4-5; product privacy decisions |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
 | 8. Testing and deployment | **In Progress** for matching and API tests; **Not Started** for system testing/deployment | Matching, recovery, and API tests exist; no E2E, security, cloud deployment, monitoring, or logs | Phases 4-7 |
 
@@ -87,32 +87,41 @@ tests.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
-## Phase 5 - Database and persistence - In Progress (temporary in-memory repositories)
+## Phase 5 - Database and persistence - Design drafted; implementation not started
 
-**Evidence:** process-local `InMemoryEventRepository`,
-`InMemoryParticipantRepository`, `InMemoryWishlistRepository`,
-`InMemorySettingsRepository`, and `InMemoryDrawRepository` exist. There is
-no durable database client, migration, or finalized schema. Data disappears
-when the server process stops; other entities remain proposed only.
+**Evidence:** `DATABASE_DESIGN.md` contains a proposed two-table DynamoDB schema
+(SantaBridgeCore and SantaBridgePrivate), entity keys, access-pattern matrix,
+authorization rules, invitation security, consent lifecycle, draw staging and
+version-pointer commit strategy, audit/outbox approach, and migration sequence.
+Current `InMemoryEventRepository`, `InMemoryParticipantRepository`,
+`InMemoryWishlistRepository`, `InMemorySettingsRepository`, and
+`InMemoryDrawRepository` remain the only adapters. There is no DynamoDB client,
+resource definition, migration, or persistent store.
 
-**Remaining:** replace temporary event storage with local/durable persistence and choose the final database; define access
-patterns and keys; persist events, membership, private inputs, versioned draws,
-assignments, and audit data; make draw and recovery writes atomic; handle
-concurrent updates and failed writes.
+**Remaining:** resolve the open schema/privacy/retention decisions; finalize
+repository protocols and limits; build DynamoDB adapters and integration tests;
+configure IAM/KMS, backups, TTL cleanup, and alarms; verify atomic draw/recovery
+publication and concurrent consent revocation. Keep all service logic independent
+from boto3 and retain in-memory adapters for local tests.
 
-**Dependencies:** Phase 4 service boundaries and agreed data access patterns.
+**Dependencies:** Phase 4 service boundaries; agreement on product decisions in
+`DATABASE_DESIGN.md` and `API_DESIGN.md`.
 
-## Phase 6 — Authentication, security, and notifications — Not Started
+## Phase 6 - Authentication, security, and notifications - Design drafted; implementation not started
 
-**Evidence:** Cognito and privacy policy are proposed in `API_DESIGN.md`; there
-is no auth integration, authorization middleware, queue, or notification code.
+**Evidence:** `API_DESIGN.md` and `DATABASE_DESIGN.md` define Cognito subject to
+user mapping, owner-only saved-address access, event-scoped phone and delivery
+consent, authorized member profile and delivery-address reads, and a private
+notification outbox. No Cognito, IAM/KMS, authorization middleware, or delivery
+code exists.
 
-**Remaining:** establish identity-to-participant mapping; enforce own-assignment
-authorization and organizer boundaries; protect private data and secrets; add
-idempotent notification delivery addressed by participant ID. Messages must
-not include recipient names.
+**Remaining:** integrate and verify Cognito JWT identity; remove client-supplied
+`user_id` from production paths; implement and security-test each authorization
+rule; establish PII encryption/key access and retention; add idempotent
+participant-ID notifications with no recipient names or assignment pairs.
 
-**Dependencies:** API and persistence; notification delivery decision.
+**Dependencies:** finalized API contracts, durable persistence, and open consent
+policy decisions.
 
 ## Phase 7 — Frontend integration — Not Started
 
@@ -142,12 +151,11 @@ Add operational logging and monitoring with sensitive data redacted.
 
 ## Immediate next priorities
 
-1. Resolve the assumptions at the end of [API_DESIGN.md](../backend/API_DESIGN.md).
-2. Choose the smallest local persistence approach that supports event state,
-   draw versions, and atomic updates.
-3. Build service operations and route tests before integrating cloud services.
-4. Preserve privacy in every response model, especially assignment and recovery
-   responses.
+1. Review and resolve the product decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) and [API_DESIGN.md](../backend/API_DESIGN.md), especially consent revocation, retention, invitation use, and event size limits.
+2. Add repository protocols and in-memory implementations for identity, saved addresses, invitations, and event privacy before AWS integration.
+3. Implement DynamoDB persistence with staged version writes and conditional publish; verify transactions and retries with integration tests.
+4. Integrate Cognito identity before enabling any phone or address sharing API.
+5. Preserve privacy in every response model, especially assignment, profile, and address responses.
 
 ## Known technical limitations
 
@@ -169,8 +177,8 @@ Add operational logging and monitoring with sensitive data redacted.
   or safe across multiple workers.
 - Preference weights are equal and binary, and tie shuffling is not uniform
   sampling over optimal draws.
-- No performance benchmarks, integration tests, security tests, or deployment
-  evidence exist.
+- User profile, addresses, invitations, phone sharing, delivery-address consent, and private delivery-address retrieval are design-only; no related code exists.
+- No performance benchmarks, database integration tests, security tests, or deployment evidence exist.
 
 ## Open design decisions and future enhancements
 
