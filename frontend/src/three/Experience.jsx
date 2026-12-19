@@ -18,20 +18,27 @@ const CAM = [
   [-0.6, 0.55, 6.3, 0.9, -0.12, 0, 35, 1],
   [0.25, -0.5, 1.5, 0.05, -0.78, -0.1, 62, 0],
   [0.3, 0.35, 8.6, 0, 0, 0, 38, 1],
-  [-1.1, 0.1, 8.2, -1.1, 0, 0, 38, 1],
-  [1.35, 0.5, 7.9, 1.05, -0.05, 0, 38, 1],
+  [-1.0, 0.1, 11.2, -1.1, 0, 0, 38, 1],
+  [1.95, 0.5, 11.4, 1.7, -0.05, 0, 38, 1],
   [0, 1.15, 8.6, 0, 0.15, 0, 36, 1],
   [0, 0.3, 6.9, 0, -0.25, 0, 35, 1],
 ]
 
 /** Narrow screens: copy sits at the bottom, so frame the subject higher and centred. */
 const CAM_NARROW = CAM.map((c) => [...c])
-CAM_NARROW[0] = [0, -0.35, 8.2, 0, -0.85, 0, 35, 1]
+CAM_NARROW[0] = [0, -0.75, 9.0, 0, -1.3, 0, 35, 1]
 CAM_NARROW[7] = [0, -0.1, 7.2, 0, -0.75, 0, 35, 1]
-CAM_NARROW[1] = [1.25, -0.2, 7.6, 1.25, -0.85, 0, 35, 1]
-CAM_NARROW[3] = [0.3, -0.3, 8.6, 0, -0.6, 0, 38, 1]
-CAM_NARROW[4] = [0, -0.95, 9.8, 0, -1.22, 0, 38, 1]
-CAM_NARROW[5] = [0.5, -0.75, 9.6, 0, -1.22, 0, 38, 1]
+CAM_NARROW[1] = [1.25, -1.1, 7.6, 1.25, -1.75, 0, 35, 1]
+CAM_NARROW[3] = [0.3, -1.9, 8.6, 0, -2.2, 0, 38, 1]
+CAM_NARROW[4] = [0, -1.35, 11.2, 0, -1.9, 0, 38, 1]
+CAM_NARROW[5] = [0.5, -1.15, 11.0, 0, -1.9, 0, 38, 1]
+
+/** Phones: the match copy is tall, so the ring sits small in the top third. */
+const CAM_PHONE = CAM_NARROW.map((c) => [...c])
+CAM_PHONE[0] = [0, -0.35, 8.2, 0, -0.85, 0, 35, 1]
+CAM_PHONE[4] = [0, -2.7, 12.7, 0, -3.3, 0, 38, 1]
+CAM_PHONE[5] = [0.4, -2.7, 12.7, 0, -3.5, 0, 38, 1]
+CAM_PHONE[6] = [0, 3.6, 10.5, 0, 2.6, 0, 36, 1]
 
 function Rig() {
   const { camera, size } = useThree()
@@ -57,7 +64,7 @@ function Rig() {
     const target = clamp(speed * 0.9, 0, 1.4)
     scroll.shake += (target - scroll.shake) * (1 - Math.exp(-dt * (target > scroll.shake ? 6 : 1.2)))
 
-    const [px, py, pz, tx, ty, tz, fov, resp] = keyframes(scroll.ks, size.width < 900 ? CAM_NARROW : CAM)
+    const [px, py, pz, tx, ty, tz, fov, resp] = keyframes(scroll.ks, size.width < 600 ? CAM_PHONE : size.width < 900 ? CAM_NARROW : CAM)
     const p = ptr.current
     p.sx += (p.x - p.sx) * (1 - Math.exp(-dt * 2.5))
     p.sy += (p.y - p.sy) * (1 - Math.exp(-dt * 2.5))
