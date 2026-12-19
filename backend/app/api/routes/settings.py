@@ -1,8 +1,8 @@
 """Self-service preference and restriction endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.dependencies import get_settings_service
+from app.api.dependencies import get_current_user_id, get_settings_service
 from app.repositories.settings_repository import SettingsRepositoryConflictError
 from app.schemas.settings import (
     PreferencesResponse,
@@ -40,9 +40,10 @@ def set_preferences(
     event_id: str,
     request: PreferencesUpdateRequest,
     service: SettingsService = Depends(get_settings_service),
+    user_id: str = Depends(get_current_user_id),
 ) -> PreferencesResponse:
     try:
-        return service.set_preferences(event_id, request)
+        return service.set_preferences(event_id, request.model_copy(update={"user_id": user_id}))
     except (EventNotFoundError, SettingsAccessError, SettingsEventClosedError,
             InvalidParticipantReferenceError, SettingsRepositoryConflictError) as exc:
         _raise_http(exc)
@@ -51,7 +52,7 @@ def set_preferences(
 @router.get("/preferences", response_model=PreferencesResponse)
 def get_preferences(
     event_id: str,
-    user_id: str = Query(min_length=1, max_length=128),
+    user_id: str = Depends(get_current_user_id),
     service: SettingsService = Depends(get_settings_service),
 ) -> PreferencesResponse:
     try:
@@ -65,9 +66,10 @@ def set_restrictions(
     event_id: str,
     request: RestrictionsUpdateRequest,
     service: SettingsService = Depends(get_settings_service),
+    user_id: str = Depends(get_current_user_id),
 ) -> RestrictionsResponse:
     try:
-        return service.set_restrictions(event_id, request)
+        return service.set_restrictions(event_id, request.model_copy(update={"user_id": user_id}))
     except (EventNotFoundError, SettingsAccessError, SettingsEventClosedError,
             InvalidParticipantReferenceError, SettingsRepositoryConflictError) as exc:
         _raise_http(exc)
@@ -76,7 +78,7 @@ def set_restrictions(
 @router.get("/restrictions", response_model=RestrictionsResponse)
 def get_restrictions(
     event_id: str,
-    user_id: str = Query(min_length=1, max_length=128),
+    user_id: str = Depends(get_current_user_id),
     service: SettingsService = Depends(get_settings_service),
 ) -> RestrictionsResponse:
     try:

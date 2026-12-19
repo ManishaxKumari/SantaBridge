@@ -6,8 +6,10 @@ draw-generation, reveal, own-assignment retrieval, and participant withdrawal/
 recovery endpoints. Events, Participants, Draws, Assignments, reveal state,
 recovery metadata, Wishlists, Preferences, and Restrictions can use DynamoDB
 repositories. Draw-time settings are also captured in the draw version for
-recovery. Verified authentication
-and notification delivery are not implemented. The `SantaBridgeCore` table is
+recovery. Cognito authentication APIs and JWT validation are implemented in
+the backend, but no User Pool is provisioned because SMS inspection is denied
+by an AWS Organizations service control policy. Notification delivery is not
+implemented. The `SantaBridgeCore` table is
 provisioned in `ap-south-1`; API hosting and other AWS integrations are not deployed.
 
 ## 1. Current backend and matching interfaces
@@ -17,8 +19,9 @@ package and FastAPI routes for health, events, participants, wishlists,
 participant preferences/restrictions, draw generation/reveal, own-assignment
 retrieval, and participant withdrawal/recovery. Event, participant, draw,
 wishlist, and settings repositories are selectable between in-memory and
-DynamoDB implementations. Verified authentication and personal profile/address
-persistence are not implemented.
+DynamoDB implementations. Authentication code validates Cognito access tokens;
+the User Pool is not yet configured in AWS. Personal profile/address
+persistence is not implemented.
 
 Public matching functions exported from `app.matching`:
 
@@ -57,6 +60,41 @@ Wishlist and settings writes condition-check an open event and active membership
 Hard restrictions and soft preferences used by a draw are captured in its
 version record so recovery retains those rules.
 
+## 1A. Cognito authentication endpoints (backend implemented; AWS pool pending)
+
+The backend supports Cognito phone registration and passwordless SMS OTP login.
+Protected routes require a Cognito **access token**, validated for RS256
+signature, issuer, expiration, `token_use=access`, and matching `client_id`.
+The principal comes only from the verified `sub` claim. OTPs and tokens are not
+logged.
+
+| Method and URL | Purpose | Request | Response |
+|---|---|---|---|
+| POST `/api/v1/auth/register/phone` | Start registration | `{ "phone_number": "+919876543210", "name": "Asha" }` | 202 with confirmation requirement and masked delivery destination |
+| POST `/api/v1/auth/register/phone/confirm` | Confirm phone ownership | `{ "phone_number": "+919876543210", "code": "123456" }` | Confirmation message |
+| POST `/api/v1/auth/login/phone` | Send login OTP | `{ "phone_number": "+919876543210" }` | 202 with `SMS_OTP` challenge and Cognito session |
+| POST `/api/v1/auth/login/phone/verify` | Complete OTP login | Phone, `session`, and `code` | Access/ID tokens, optional refresh token, expiry |
+| POST `/api/v1/auth/me/email` | Add email after phone login | `{ "email": "asha@example.com" }` | 202 verification-requested message |
+| POST `/api/v1/auth/me/email/verify` | Confirm email ownership | `{ "code": "123456" }` | Verification message |
+
+The registration/login endpoints are public; email endpoints require a valid
+access token. E.164 phone formatting and OTP code shape are validated. Existing
+optional `user_id` request properties remain only for transition compatibility;
+routes replace them with the verified `sub` before calling business services.
+For protected business operations, event reads and rosters require an active
+member or organizer; draw and reveal require the organizer; own wishlist,
+settings, assignment, and withdrawal use only the caller's active membership.
+
+Configure `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and `AWS_REGION`
+after creating the pool. Configure phone number as the username attribute,
+auto-verify `phone_number`, use the Essentials feature plan, and allow
+`SMS_OTP`. The app client must have no secret, allow `ALLOW_USER_AUTH`, and be
+allowed to write the `name` and `email` attributes. AWS inspection
+found no existing pool, and an Organizations SCP explicitly denies SMS account
+and spend-limit inspection. The pool has therefore not been provisioned, and
+OTP delivery has not been live-tested. Cognito charges by MAU; SMS is billed
+separately at destination-dependent rates. See [ROADMAP](../docs/ROADMAP.md).
+
 ## 2. API conventions
 
 - Base path: `/api/v1`.
@@ -64,8 +102,8 @@ version record so recovery retains those rules.
 - IDs are opaque strings. Display names are separate fields and must not be
   substituted for IDs in authorization checks.
 - Timestamps are ISO 8601 UTC strings.
-- Authentication is a bearer JWT issued by Amazon Cognito when auth is added.
-  The authenticated subject maps to exactly one internal `user_id`.
+- Authentication is a Cognito bearer access JWT. The verified `sub` is used as
+  the internal user identity; client-supplied user IDs do not determine identity.
 - Event state is one of `open`, `drawn`, `revealed`, or `closed`. `drawn` means
   a current assignment set exists but has not been revealed. A revealed draw
   remains historically revealed after recovery; recovery creates a newer draw
@@ -156,11 +194,9 @@ Invitation-link preview, if needed, should be a separate limited endpoint.
 
 **POST** `/api/v1/events/{event_id}/join`
 
-Purpose: join an open event before its join deadline. The current local-only
-implementation accepts `user_id` and `display_name` in the request because
-authentication is not implemented. This is a development exception: production
-must derive user identity from verified authentication context and validate an
-invitation token when invitation support is implemented.
+Purpose: join an open event before its join deadline. Authentication is
+required. The optional legacy `user_id` field is ignored; the service uses the
+verified Cognito `sub`. Invitation-token validation is not implemented yet.
 
 Request:
 
@@ -180,13 +216,12 @@ Response `201`:
 }
 ```
 
-Statuses: `201`, `401` once authentication is added, `404` event not found,
+Statuses: `201`, `401` missing or invalid access token, `404` event not found,
 `409` already joined or event not open, `410` join deadline passed, `422`
 invalid request.
 
-Authentication: temporarily absent. Development identity is client supplied and
-must never be trusted in production. A user may have only one participant
-record per event. Invitation validation is not implemented yet.
+Authentication: Cognito access token required. A user may have only one
+participant record per event. Invitation validation is not implemented yet.
 
 ### 3.4 List participants
 
@@ -229,7 +264,7 @@ from whom this participant does not want to receive; each becomes
 the caller does not want to gift; each becomes
 `current_participant_id -> recipient_id`.
 
-PUT request (development identity is temporary):
+PUT request (legacy `user_id` is optional and ignored):
 
 ```json
 {
@@ -254,16 +289,15 @@ Response `200`:
 The PUT replaces both lists. Empty lists clear a restriction type. Duplicate,
 empty, self, cross-event, and inactive references are rejected.
 
-`GET /api/v1/events/{event_id}/participants/me/restrictions?user_id={development_user_id}`
-returns the caller's own lists; if none were submitted, both lists are empty.
+`GET /api/v1/events/{event_id}/participants/me/restrictions` returns the
+caller's own lists; if none were submitted, both lists are empty.
 
 Statuses: `200`, `403` caller is not active in the event, `404` event not
 found, `409` event is not open, `422` invalid or non-active referenced
 participant.
 
-Authentication: temporarily absent. `user_id` is client supplied for local
-development only; production must derive it from verified auth. The service
-maps `forbidden_giver_ids` to `(giver_id, current_participant_id)` and
+Authentication: Cognito access token required. The service maps
+`forbidden_giver_ids` to `(giver_id, current_participant_id)` and
 `forbidden_recipient_ids` to `(current_participant_id, recipient_id)`. Responses
 contain only the caller's settings.
 
@@ -273,7 +307,7 @@ contain only the caller's settings.
 
 Purpose: replace preferred giver IDs. These are soft preferences only.
 
-PUT request (development identity is temporary):
+PUT request (`user_id` is legacy and ignored if present):
 
 ```json
 { "user_id": "dev-user-123", "preferred_giver_ids": ["par_giver_1", "par_giver_2"] }
@@ -290,7 +324,7 @@ Response `200`:
 }
 ```
 
-`GET /api/v1/events/{event_id}/participants/me/preferences?user_id={development_user_id}`
+`GET /api/v1/events/{event_id}/participants/me/preferences`
 returns the caller's own preferred giver list; if no preferences were
 submitted, the list is empty. PUT replaces the list.
 
@@ -298,9 +332,8 @@ Statuses: `200`, `403` caller is not active in the event, `404` event not
 found, `409` event is not open, `422` duplicate, self, cross-event, or inactive
 giver ID.
 
-Authentication: temporarily absent. `user_id` is client supplied for local
-development only; production must derive identity from verified auth. A
-preference becomes a soft giver-to-recipient score. It cannot enable a self or
+Authentication: Cognito access token required. A preference becomes a soft
+giver-to-recipient score. It cannot enable a self or
 forbidden edge because the matching engine builds candidates from hard
 constraints independently. Responses contain only the caller's preferences.
 
@@ -308,10 +341,8 @@ constraints independently. Responses contain only the caller's preferences.
 
 **POST** `/api/v1/events/{event_id}/wishlist`
 
-Purpose: replace the caller's own wishlist. The current development contract
-accepts `user_id` in the body because authentication is not implemented. In
-production, derive identity from verified auth context and never trust a
-client-supplied user ID.
+Purpose: replace the caller's own wishlist. Cognito access token is required;
+an optional legacy `user_id` field is ignored.
 
 Request:
 
@@ -366,21 +397,20 @@ Statuses: `200`, `403` caller is not an active participant, `404` event not
 found, `409` event is not open or the wishlist deadline has passed, `422`
 invalid product name, price, or request shape.
 
-Authentication: temporarily absent. Development identity is client supplied
-and must never be trusted in production. The service checks that this identity
-maps to an active participant in this event.
+Authentication: Cognito access token required. The service checks that the
+verified subject maps to an active participant in this event.
 
 ### 3.8 Retrieve my wishlist
 
-**GET** `/api/v1/events/{event_id}/wishlist/me?user_id={development_user_id}`
+**GET** `/api/v1/events/{event_id}/wishlist/me`
 
-Purpose: retrieve only the caller's own wishlist. `user_id` is a development
-query parameter only; production derives it from authentication. If no wishlist
+Purpose: retrieve only the caller's own wishlist using the verified Cognito
+subject. If no wishlist
 has been submitted, return `200` with `submitted: false`, `items: []`, and
 `updated_at: null`. Search discovery information is still returned.
 
-Authentication: temporarily absent. Authorization is enforced against the
-event's participant repository in the current development implementation. The
+Authentication: Cognito access token required. Authorization is enforced against the
+event's participant repository. The
 response never accepts a participant ID and never returns another participant's
 wishlist. A missing/inactive participant receives `403`; an unknown event gets
 `404`.
@@ -389,10 +419,9 @@ wishlist. A missing/inactive participant receives `403`; an unknown event gets
 
 **POST** `/api/v1/events/{event_id}/draws`
 
-Purpose: generate and persist a new private assignment version. This endpoint
-is implemented with the in-memory repositories. The response contains draw
-metadata only, never assignments. Only an organizer may call it; during local
-development this is the configured `dev_organizer_id`, not a verified identity.
+Purpose: generate and persist a new private assignment version. The endpoint
+uses the selected repository. Its response contains draw metadata only, never
+assignments. Only the authenticated event organizer may call it.
 
 Request:
 
@@ -419,8 +448,8 @@ valid matching under the hard restrictions, `503` draw persistence failure.
 Matching failures use FastAPI's structured detail shape, for example
 `{"detail":{"code":"matching_failed","message":"..."}}`.
 
-Authentication: verified authentication is not implemented. The route checks
-the current development identity against the event organizer. A failed draw
+Authentication: Cognito access token required. The route checks the verified
+subject against the event organizer. A failed draw
 does not advance the event version or retain a draw record. The internal
 assignment map is persisted in the draw repository but is never included in
 this response.
@@ -458,8 +487,8 @@ same `200` response (idempotent). The previous proposed `202` plus
 part of this implementation. Structured failures use
 `{"detail":{"code":"draw_not_revealable","message":"..."}}`.
 
-Authentication: verified authentication is not implemented. The route checks
-the configured development identity against the event organizer. The organizer
+Authentication: Cognito access token required. The route checks the verified
+subject against the event organizer. The organizer
 receives no assignments. Notification delivery is not implemented.
 
 ### 3.11 Fetch the current user's assignment
@@ -467,12 +496,9 @@ receives no assignments. Notification delivery is not implemented.
 **GET** `/api/v1/events/{event_id}/assignments/me`
 
 Purpose: return only the resolved participant's assigned recipient for the
-current revealed version. This endpoint is implemented and accepts a temporary
-development `user_id` query parameter.
+current revealed version. Cognito access token is required.
 
-Request JSON: none. Required query parameter during local development:
-`user_id={development_user_id}`. Production must omit this client-controlled
-parameter and derive identity from authentication.
+Request JSON: none. No participant or user selector is accepted.
 
 Response `200`:
 
@@ -492,11 +518,10 @@ Statuses: `200`, `403` caller is not an active participant or has withdrawn,
 missing/invalid.
 Structured failures use `{"detail":{"code":"assignment_unavailable","message":"..."}}`.
 
-Authentication: verified authentication is not implemented. The endpoint
-resolves the supplied `user_id` to an active event participant and returns only
-that participant's recipient. It does not accept a participant/giver selector
-or draw-version selector. Because `user_id` is client supplied, it can be
-forged; production must derive identity from a verified Cognito subject.
+Authentication: Cognito access token required. The endpoint resolves the
+verified subject to an active event participant and returns only that
+participant's recipient. It does not accept a participant/giver selector or
+draw-version selector.
 Organizers who are not active participants cannot use this endpoint to view
 assignments. There is no normal API route for arbitrary or historical draws.
 
@@ -506,8 +531,8 @@ assignments. There is no normal API route for arbitrary or historical draws.
 
 Purpose: withdraw the caller and invoke the workflow matching the event state.
 This endpoint preserves the existing POST path. It supports before-draw
-withdrawal and post-draw recovery. In local development, `user_id` is supplied
-in the body until authenticated identity is available.
+withdrawal and post-draw recovery. Cognito access token is required; any legacy
+`user_id` body field is ignored.
 
 Request:
 
@@ -565,9 +590,8 @@ than two remaining active participants, `422` no valid replacement matching,
 expected previous version replays its original metadata without creating
 another draw.
 
-Authentication: verified authentication is not implemented. Authorization is
-scoped to the participant mapped from the supplied development `user_id`; this
-value is forgeable. Production must derive identity from verified authentication.
+Authentication: Cognito access token required. Authorization is scoped to the
+participant mapped from the verified subject.
 If organizer-initiated removal is required, define a separate organizer route
 and audit policy rather than allowing the organizer to impersonate a participant.
 
@@ -623,13 +647,12 @@ class EventResponse(APIModel):
     active_participant_count: int | None = Field(default=None, ge=0)
 
 class JoinEventRequest(APIModel):
-    # Temporary local API: replace user_id with verified auth identity.
-    user_id: OpaqueId
+    # Compatibility only; routes overwrite it with the verified Cognito sub.
+    user_id: OpaqueId | None = None
     display_name: Annotated[str, Field(min_length=1, max_length=120)]
 
-# Temporary local-only schema implemented before auth/invitation support:
 class ParticipantJoinRequest(APIModel):
-    user_id: OpaqueId  # Development only; production derives this from verified auth.
+    user_id: OpaqueId | None = None  # Legacy input; ignored by routes.
     display_name: Annotated[str, Field(min_length=1, max_length=120)]
 
 class ParticipantResponse(APIModel):
@@ -644,8 +667,7 @@ class ParticipantListResponse(APIModel):
     next_cursor: str | None
 
 class ParticipantSettingsRequest(APIModel):
-    # Development only; production derives identity from verified auth.
-    user_id: OpaqueId
+    user_id: OpaqueId | None = None  # Legacy input; ignored by routes.
 
 class PreferencesUpdateRequest(ParticipantSettingsRequest):
     preferred_giver_ids: list[OpaqueId] = Field(max_length=500)
@@ -673,7 +695,7 @@ class WishlistItemCreate(APIModel):
     estimated_price: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
 
 class WishlistSubmitRequest(APIModel):
-    user_id: OpaqueId  # Development only; production derives this from verified auth.
+    user_id: OpaqueId | None = None  # Legacy input; ignored by routes.
     items: list[WishlistItemCreate] = Field(max_length=50)
 
 class WishlistItem(APIModel):
@@ -721,7 +743,7 @@ class AssignmentResponse(APIModel):
     recipient: AssignedRecipient
 
 class WithdrawalRequest(APIModel):
-    user_id: OpaqueId  # Development only; production derives this from verified auth.
+    user_id: OpaqueId | None = None  # Legacy input; ignored by routes.
     expected_draw_version: int | None = Field(default=None, ge=0)
 
 class RecoveryScenario(StrEnum):
@@ -849,8 +871,8 @@ count. Memory mode does not provide multi-process or restart guarantees.
 
 1. **Own assignment only:** `/assignments/me` has no giver/participant selector
    and returns the row for the participant resolved from the caller identity.
-   Currently that identity is a forgeable development `user_id`; production
-   must derive it from the verified authentication subject.
+   Identity is derived from the verified Cognito access-token `sub`. The User
+   Pool is not provisioned yet, so live identity verification is pending.
 2. **Organizer privacy:** organizer rights cover event administration, not
    participants' assignments, preferences, restrictions, or wishlists. An
    organizer who is also a participant may retrieve only their own assignment.
@@ -869,14 +891,11 @@ count. Memory mode does not provide multi-process or restart guarantees.
 6. **Private source data:** event detail and participant listing responses do
    not include restrictions, preferences, or wishlists. Logs and traces must
    redact invitation tokens, JWTs, wishlist text, and assignments.
-7. **Wishlist ownership:** wishlist submit/retrieval must resolve the caller to
-   an active participant and access only that participant's record. The current
-   development `user_id` body/query value is forgeable and is not an
-   authorization credential; real privacy enforcement requires verified auth.
+7. **Wishlist ownership:** wishlist submit/retrieval resolves the verified
+   Cognito subject to an active participant and accesses only that participant's
+   record. Legacy `user_id` request fields do not determine identity.
 8. **Preference/restriction ownership:** settings routes return only the
-   participant resolved from the supplied development `user_id`. This is
-   temporary scoping, not secure authentication: another client can forge that
-   value until verified identity is integrated. References must be active
+   participant resolved from the verified Cognito subject. References must be active
    participants in the same event; private settings are never part of roster
    responses.
 9. **Draw atomicity:** enforce version checks and unique giver/recipient
@@ -886,14 +905,14 @@ count. Memory mode does not provide multi-process or restart guarantees.
    endpoints. Return non-enumerating `404` behavior where event membership
    itself is sensitive.
 
-## 6A. Proposed user identity, invitation, and sharing APIs (not implemented)
+## 6A. Proposed user profile, invitation, and sharing APIs (not implemented)
 
 The endpoints in this section are future contracts for the expanded gifting
-platform. They do not change the currently implemented API contracts. Current
-routes still use client-supplied development `user_id` values in some request
-bodies or query parameters; they are not secure authentication. The future
-service derives the user from a verified Cognito JWT `sub` and does not accept a
-client-selected user ID for identity or authorization.
+platform. They do not change the currently implemented API contracts. The
+phone OTP, email verification, and JWT identity plumbing is implemented; the
+pool itself is not provisioned in AWS. Optional legacy `user_id` fields on
+existing request schemas are ignored as identity inputs. Future services must
+continue to derive identity only from a verified Cognito JWT `sub`.
 
 ### Registration and profile
 

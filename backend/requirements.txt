@@ -4,6 +4,7 @@ uvicorn
 pydantic
 boto3
 botocore[crt]
+PyJWT[crypto]
 
 # Development and test dependencies
 pytest

@@ -47,10 +47,17 @@ repositories selected through environment configuration. These features are impl
 | HTTP API | Implemented for the features above | FastAPI and Pydantic |
 | Tests | Implemented | Pytest: matching, recovery, and API tests |
 | Storage | Partial persistence | Events, Participants, Draws, Wishlists, and Settings support in-memory or DynamoDB |
-| Authentication | Development-only identity | Client-supplied `user_id` is forgeable; not production authorization |
+| Authentication | Backend integration implemented; AWS setup blocked | Cognito phone OTP/email verification APIs and RS256 JWT validation exist. Protected routes use verified `sub`; no User Pool is provisioned because an AWS Organizations SCP blocks SMS account inspection. |
 | Notifications | Not implemented | Recovery returns candidate participant IDs only |
 | Frontend | Not present | React was discussed as a future option, not implemented |
-| Cloud deployment | Not configured | DynamoDB Local is supported; the Core table is deployed in `ap-south-1`; Cognito, Lambda, API Gateway, EventBridge, and Amplify remain future work |
+| Cloud deployment | Not configured | DynamoDB Local is supported; the Core table is deployed in `ap-south-1`; Cognito pool provisioning is blocked pending SMS permissions, and Lambda, API Gateway, EventBridge, and Amplify remain future work |
+
+The auth API requires `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and
+`AWS_REGION` after a pool is provisioned. The app client must allow
+`ALLOW_USER_AUTH`; the pool must use the Essentials plan with SMS OTP enabled.
+Do not treat the auth flows as live until AWS SMS sandbox, send permissions,
+India routing, and OTP delivery are verified. Read the [API design](backend/API_DESIGN.md)
+for endpoint contracts and the [roadmap](docs/ROADMAP.md) for the blocker.
 
 The in-memory recovery flow uses in-process coordination and rollback. It does
 not provide durable transactions or multi-worker guarantees. Previously
@@ -82,7 +89,7 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 | Matching | Python package, Hungarian weighted matching | Performance evaluation as scale requirements become known |
 | Frontend | None | React is a proposed option |
 | Database | DynamoDB adapters for Events/Participants/Draws/Wishlists/Settings; memory by default | DynamoDB Local supported; AWS DynamoDB can be configured |
-| Authentication | Temporary development `user_id` values | Cognito is a proposed option; identity must come from verified auth context |
+| Authentication | Cognito access-token `sub` on protected APIs | Backend flows/verifier implemented; AWS pool is not provisioned because SMS account checks are denied |
 | Hosting / API | Local Uvicorn server | Amplify, API Gateway, and Lambda are proposed, not deployed |
 
 ## Repository layout
@@ -182,8 +189,11 @@ python -m pytest -q
 
 The default local organizer identity is `local-organizer`; it can be changed
 with `APP_DEV_ORGANIZER_ID`. `STORAGE_BACKEND` defaults to `memory`; DynamoDB
-mode uses the environment variables shown above. Participant endpoints currently accept
-client-supplied `user_id` values as a development convenience. Do not expose this setup as a shared or production service. With the default
+mode uses the environment variables shown above. Protected API routes now
+require a Cognito access token and use its verified `sub`; no live pool is
+available yet, so set the Cognito environment variables only after AWS setup is
+unblocked. Legacy optional `user_id` fields are ignored as identity inputs. Do
+not expose this setup as a shared or production service. With the default
 `memory` backend all data clears when the server restarts. With
 `STORAGE_BACKEND=dynamodb`, Events, Participants, draw versions, assignment
 rows, reveal state, recovery metadata, wishlists, preferences, and restrictions persist in the configured Core table.

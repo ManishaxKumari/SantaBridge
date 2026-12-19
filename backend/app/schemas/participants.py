@@ -7,17 +7,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ParticipantJoinRequest(BaseModel):
-    """Development-only join identity; production must use verified auth context."""
+    """Join data; legacy user_id is optional and ignored by the route."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    user_id: str = Field(min_length=1, max_length=128)
+    user_id: str | None = Field(default=None, min_length=1, max_length=128)
     display_name: str = Field(min_length=1, max_length=120)
 
     @field_validator("user_id", "display_name")
     @classmethod
-    def fields_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+    def fields_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("Field cannot be empty.")
         return value
 
@@ -42,16 +42,16 @@ class ParticipantWithdrawalResponse(ParticipantResponse):
 
 
 class ParticipantWithdrawalRequest(BaseModel):
-    """Temporary identity input; production derives this from verified auth."""
+    """Withdrawal version input; legacy user_id is optional and ignored."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    user_id: str = Field(min_length=1, max_length=128)
+    user_id: str | None = Field(default=None, min_length=1, max_length=128)
     expected_draw_version: int | None = Field(default=None, ge=0)
 
     @field_validator("user_id")
     @classmethod
-    def user_id_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+    def user_id_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("user_id cannot be empty.")
         return value

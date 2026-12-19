@@ -2,7 +2,12 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.dependencies import get_participant_service, get_withdrawal_service
+from app.api.dependencies import (
+    get_current_user_id, get_event_repository, get_participant_repository,
+    get_participant_service, get_withdrawal_service,
+)
+from app.repositories.event_repository import EventRepository
+from app.repositories.participant_repository import ParticipantRepository
 from app.matching import MatchingError
 from app.schemas.draws import RecoveryResponse
 from app.schemas.participants import (
@@ -37,9 +42,10 @@ def join_event(
     event_id: str,
     request: ParticipantJoinRequest,
     service: ParticipantService = Depends(get_participant_service),
+    user_id: str = Depends(get_current_user_id),
 ) -> ParticipantResponse:
     try:
-        return service.join_event(event_id, request)
+        return service.join_event(event_id, request.model_copy(update={"user_id": user_id}))
     except EventNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Event not found.") from exc
     except JoinDeadlinePassedError as exc:
@@ -52,8 +58,17 @@ def join_event(
 def list_participants(
     event_id: str,
     service: ParticipantService = Depends(get_participant_service),
+    user_id: str = Depends(get_current_user_id),
+    events: EventRepository = Depends(get_event_repository),
+    participants: ParticipantRepository = Depends(get_participant_repository),
 ) -> ParticipantListResponse:
     try:
+        event = events.get(event_id)
+        if event is None:
+            raise EventNotFoundError(event_id)
+        member = participants.get_by_user(event_id, user_id)
+        if event.organizer_id != user_id and (member is None or member.status != "active"):
+            raise HTTPException(status_code=404, detail="Event not found.")
         return ParticipantListResponse(items=service.list_event_participants(event_id))
     except EventNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Event not found.") from exc
@@ -67,10 +82,11 @@ def withdraw_participant(
     event_id: str,
     request: ParticipantWithdrawalRequest,
     service: WithdrawalService = Depends(get_withdrawal_service),
+    user_id: str = Depends(get_current_user_id),
 ) -> ParticipantWithdrawalResponse | RecoveryResponse:
     try:
         return service.withdraw(
-            event_id, request.user_id, request.expected_draw_version
+            event_id, user_id, request.expected_draw_version
         )
     except EventNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Event or participant not found.") from exc

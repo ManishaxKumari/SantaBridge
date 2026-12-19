@@ -6,8 +6,10 @@ Wishlists, Preferences, and Restrictions have DynamoDB adapters. Moto tests and 
 Core-table paths. The single `SantaBridgeCore` table is provisioned in AWS
 `ap-south-1` with `PK`/`SK` keys and pay-per-request billing. Editable wishlist,
 preference, and restriction repositories use this table; the inputs used by a
-draw are also snapshotted into that draw version for recovery. Cognito, private
-contact/address storage, and AWS hosting remain unimplemented.
+draw are also snapshotted into that draw version for recovery. Cognito API/JWT
+integration code exists, but no User Pool is provisioned because an AWS
+Organizations SCP denies SMS account/spend inspection. Private contact/address
+storage and AWS hosting remain unimplemented.
 This document describes the full proposed platform and marks the currently
 implemented key subset below. See [System Architecture](docs/SYSTEM_ARCHITECTURE.md),
 [API Design](backend/API_DESIGN.md), and [Roadmap](docs/ROADMAP.md).

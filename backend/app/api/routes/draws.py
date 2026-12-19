@@ -1,6 +1,6 @@
 """Organizer endpoint for generating a private draw."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import get_current_user_id, get_draw_service
 from app.matching import MatchingError
@@ -107,8 +107,8 @@ def reveal_draw(
 @assignments_router.get("/me", response_model=AssignmentResponse)
 def get_my_assignment(
     event_id: str,
-    user_id: str = Query(min_length=1, max_length=128),
     service: DrawService = Depends(get_draw_service),
+    user_id: str = Depends(get_current_user_id),
 ) -> AssignmentResponse:
     try:
         return service.get_my_assignment(event_id, user_id)

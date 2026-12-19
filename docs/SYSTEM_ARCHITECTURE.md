@@ -5,9 +5,11 @@ complete gifting platform**. Events, Participants, draws, assignments, reveal
 state, recovery idempotency records, wishlists, and settings can use DynamoDB
 repositories. All domains retain in-memory adapters for tests/local development.
 DynamoDB Local setup is documented, and the Core table is provisioned in AWS
-`ap-south-1`; the application itself is not deployed. Cognito, Lambda, API Gateway, EventBridge, Amplify,
-a frontend, user addresses, and event privacy/sharing features are not
-implemented.
+`ap-south-1`; the application itself is not deployed. Cognito phone OTP and
+JWT integration code is present, but no User Pool has been provisioned because
+an Organizations SCP blocks SMS account inspection. Lambda, API Gateway,
+EventBridge, Amplify, a frontend, user addresses, and event privacy/sharing
+features are not implemented.
 
 See [Database Design](../DATABASE_DESIGN.md) for the proposed DynamoDB schema,
 access patterns, authorization details, transaction plan, and migration path;
@@ -21,7 +23,7 @@ flowchart TB
   subgraph Implemented[Implemented local application]
     Client[Swagger or HTTP client]
     FastAPI[FastAPI app]
-    Routes[Health, event, participant, wishlist, settings, draw, assignment routes]
+    Routes[Health, Cognito auth, event, participant, wishlist, settings, draw, assignment routes]
     Services[Event, participant, wishlist, settings, draw, withdrawal services]
     Repositories[In-memory or DynamoDB Event, Participant, Draw, Wishlist, and Settings repositories]
     DB[(Configured DynamoDB Core table or DynamoDB Local)]
@@ -63,17 +65,17 @@ and EventBridge do not share an atomic transaction.
 |---|---|---|
 | FastAPI application | Implemented | Registers health plus versioned business routers. Swagger is available at `/docs` locally. |
 | API routes | Implemented | Parse HTTP input, call services, serialize schemas, map errors. They do not generate assignments themselves. |
-| Services | Implemented | Event, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. They depend on repository protocols; temporary identity remains client supplied. |
+| Services | Implemented | Event, participant, wishlist, settings, draw/reveal/assignment, and withdrawal orchestration. Cognito `sub` is the API identity; optional legacy `user_id` request fields are overwritten before service calls. |
 | In-memory repositories | Implemented | Events, participants, wishlists, settings, and draws have memory adapters for tests/local use. |
 | DynamoDB Event/Participant repositories | Implemented; selectable | Persist event and membership records in the configured Core table; conditional transactions protect duplicate joins and participant count/status changes and increment a roster revision used to reject stale draw publication. |
 | DynamoDB Draw repository | Implemented; selectable with `STORAGE_BACKEND=dynamodb` | Persists staged/versioned draws, per-giver assignment rows, reveal/superseded state, and withdrawal recovery metadata in the Core table. Staging and atomic pointer publication prevent partial versions from becoming current. |
 | DynamoDB Wishlist/Settings repositories | Implemented; selectable | Wishlists, preferences, and restrictions persist in Core-table event partitions. Wishlist read resolves membership by `user_id`; settings keys are participant- and event-scoped. Writes condition-check event-open and active-member state. |
 | Other repositories | In-memory only | User profiles, addresses, event privacy, invitations, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
-| Authentication | Not implemented | Development endpoints accept or resolve forgeable `user_id` values. No Cognito JWT validation exists. |
+| Cognito API and JWT verifier | Implemented; AWS integration blocked | Phone registration/confirmation, SMS OTP login, email add/verify, and RS256 access-token checks are implemented and locally tested with mocks/signed test keys. No pool exists in `ap-south-1`; SMS sandbox/spend checks are denied by an Organizations SCP, so actual OTP delivery and live Cognito JWT verification remain untested. |
 | User/contact profile and saved addresses | Not implemented | No user registration, phone verification, email verification, or address repository/API exists. |
 | Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
-| AWS deployment | Not implemented | The Core DynamoDB table is provisioned in `ap-south-1`. Live AWS verification passed for event/member writes, wishlist and settings persistence, and draw stage/publish/read/reveal/recovery/history. Temporary records were removed by the verification script. The API is not deployed; Cognito, Lambda, API Gateway, EventBridge, Amplify, and production IAM hardening remain future work. |
+| AWS deployment | Not implemented | The Core DynamoDB table is provisioned in `ap-south-1`. Live AWS verification passed for event/member writes, wishlist/settings persistence, and draw/recovery history. Temporary records were removed. The API is not deployed; Cognito pool provisioning is blocked pending SMS permissions, while Lambda, API Gateway, EventBridge, Amplify, and production IAM hardening remain future work. |
 | Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
 ### Current routes and services
@@ -181,11 +183,13 @@ one to the logical entities.
 
 ### Identity mapping
 
-Cognito handles registration/sign-in and OTP verification. The application
-stores no OTP. A verified token `sub` maps to one internal user record. The
-identity adapter creates a server-side principal; service methods accept that
-principal rather than an arbitrary client identity field. The current local
-`user_id` approach is only a development convenience and is not secure.
+The backend implements Cognito phone registration/login and JWT verification,
+but the AWS User Pool is not provisioned because SMS account inspection is
+denied by an Organizations SCP. The app stores no OTP. Protected routes derive
+the user key from the verified token `sub` and pass it to services; there is no
+separate internal Users table yet. Legacy body `user_id` fields are overwritten
+before service calls. Actual OTP delivery and live Cognito/JWKS behavior remain
+unverified until AWS SMS setup is available.
 
 ### Phone-number visibility
 
@@ -283,7 +287,7 @@ records.
 
 | AWS service | Proposed responsibility | Current status |
 |---|---|---|
-| Amazon Cognito | Signup/sign-in, OTP for mobile, optional email verification, JWT identity | Not integrated |
+| Amazon Cognito | Signup/sign-in, OTP for mobile, optional email verification, JWT identity | Backend adapter and JWT verifier implemented; User Pool and SMS delivery not provisioned or live verified |
 | API Gateway | HTTPS routing, throttling, JWT authorizer, request size limits | Not configured |
 | AWS Lambda | Run API/service code and background consumers | Not configured |
 | DynamoDB | Core workflow table, conditional writes, future Streams | Core table provisioned in `ap-south-1`; Event/Participant/Draw adapters and live verification implemented. Private-data table and Streams not configured |
@@ -315,8 +319,9 @@ conflicts, and failed outbox delivery without logging sensitive values.
    address, invitation, and privacy consent without putting boto3 in services.
 3. Implement and test DynamoDB repositories, IAM/KMS policies, TTL cleanup,
    conditional writes, staging, and pointer commits in an isolated AWS account.
-4. Integrate Cognito JWT validation and subject mapping; remove client-supplied
-   identity from production request schemas.
+4. Resolve the AWS Organizations SMS deny, check sandbox and delivery costs,
+   provision the Essentials User Pool/app client, and live-verify OTP and JWTs.
+   Remove transitional `user_id` request fields after clients are migrated.
 5. Add new sensitive APIs only after service authorization and repository
    consistency tests exist.
 6. Deploy with alarms, backups, Streams/outbox recovery, and audit retention;

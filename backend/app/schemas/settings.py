@@ -6,16 +6,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ParticipantSettingsRequest(BaseModel):
-    """Temporary development user identity; production must use verified auth."""
+    """Participant settings; legacy user_id is optional and ignored by routes."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    user_id: str = Field(min_length=1, max_length=128)
+    user_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("user_id")
     @classmethod
-    def user_id_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+    def user_id_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("user_id cannot be empty.")
         return value
 

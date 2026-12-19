@@ -10,7 +10,7 @@ refer to code currently present, not the original project vision.
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, wishlist, preference/restriction, draw, reveal, own-assignment, and post-draw recovery APIs are implemented | Phases 1-3 |
 | 5. Database and persistence | **In Progress: Events/Participants/Draws/Wishlists/Settings implemented** | DynamoDB adapters, staged draw publication, conditional private-data writes, Moto tests, and live AWS verification exist; DynamoDB Local and production hardening remain | Phase 4 contracts; validate DynamoDB Local |
-| 6. Authentication, security, notifications | **Design drafted; implementation not started** | Cognito identity mapping, event-scoped phone/address consent rules, and notification outbox are specified in API/database design; no integrations exist | Phases 4-5; product privacy decisions |
+| 6. Authentication, security, notifications | **In Progress: backend Cognito integration; AWS pool blocked** | Phone OTP registration/login, email verification endpoints, RS256 access-token validation, verified `sub` identity, protected API dependencies, and auth tests exist. No Cognito pool was created because an Organizations SCP denies SMS account/spend inspection; live OTP is unverified. Consent/address and notifications remain unimplemented | Phases 4-5; AWS SMS policy and route setup |
 | 7. Frontend integration | **Not Started** | No frontend directory or UI code | Phase 4 contract; auth decisions |
 | 8. Testing and deployment | **In Progress** for unit/API/Moto repository tests; **Not Started** for DynamoDB Local, E2E, security, and deployment | Matching, recovery, API, and DynamoDB repository tests exist; no cloud deployment, monitoring, or logs | Phases 4-7 |
 
@@ -78,12 +78,14 @@ pre-reveal rematching and post-reveal minimum-change recovery. It preserves old
 draw records, marks versions superseded, advances event state/version, excludes
 withdrawn participants, and returns safe change and notification-candidate IDs.
 Repeated post-draw requests replay stored metadata instead of making another
-draw. All routes use development identity. Event, participant, draw, wishlist,
-and settings repositories can use DynamoDB or their in-memory adapters.
+draw. Protected routes require Cognito access tokens and use verified `sub`
+identity; health and phone-auth entry points are public. Email-management routes
+are protected. Event, participant, draw, wishlist, and settings repositories
+can use DynamoDB or their in-memory adapters.
 `backend/API_DESIGN.md` documents the contract and remaining limitations.
 
-**Remaining:** derive identity from verified authentication; extend structured
-errors and integration tests.
+**Remaining:** live Cognito setup is blocked by the AWS SMS SCP; extend
+structured errors and integration tests.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
@@ -127,21 +129,30 @@ and deployment resources only in later AWS phases.
 **Dependencies:** existing Event/Participant/Draw repository contracts and
 matching/recovery services; other domains depend on their own persistence milestones.
 
-## Phase 6 - Authentication, security, and notifications - Design drafted; implementation not started
+## Phase 6 - Authentication, security, and notifications - In Progress; live Cognito setup blocked
 
-**Evidence:** `API_DESIGN.md` and `DATABASE_DESIGN.md` define Cognito subject to
-user mapping, owner-only saved-address access, event-scoped phone and delivery
-consent, authorized member profile and delivery-address reads, and a private
-notification outbox. No Cognito, IAM/KMS, authorization middleware, or delivery
-code exists.
+**Evidence:** Backend routes support phone registration/confirmation, SMS OTP
+login, email add/verification, and RS256 Cognito access-token verification for
+protected APIs. Services receive the verified Cognito `sub`; client-supplied
+`user_id` values do not select identity. Tests cover Cognito adapter calls,
+JWT signature/claims, missing bearer access, and a protected API using a signed
+test token. AWS inspection found no pool in `ap-south-1`. The current assumed
+role is explicitly denied `sms-voice:DescribeSpendLimits` and
+`sms-voice:DescribeAccountAttributes` by an AWS Organizations SCP, so sandbox,
+spend, and actual SMS delivery readiness cannot be established. No pool or
+SMS resources were created.
 
-**Remaining:** integrate and verify Cognito JWT identity; remove client-supplied
-`user_id` from production paths; implement and security-test each authorization
-rule; establish PII encryption/key access and retention; add idempotent
-participant-ID notifications with no recipient names or assignment pairs.
+**Remaining:** have the AWS Organizations administrator resolve the SMS SCP
+restriction; inspect sandbox and budget/quota, configure a permitted SMS path
+and any required India DLT route, provision an Essentials User Pool with
+`SMS_OTP` and an `ALLOW_USER_AUTH` app client, then live-test registration,
+login, email verification, and JWT validation. Remove the optional legacy
+`user_id` fields after clients are migrated. Complete penetration/security
+tests; implement PII encryption/key access and retention; add idempotent
+participant-ID notifications without recipient names or assignment pairs.
 
-**Dependencies:** finalized API contracts, durable persistence, and open consent
-policy decisions.
+**Dependencies:** AWS Organizations administrator for SMS access, Cognito
+pool and SMS configuration, finalized API contracts, and later consent policy.
 
 ## Phase 7 — Frontend integration — Not Started
 
@@ -175,24 +186,26 @@ Add operational logging and monitoring with sensitive data redacted.
 
 1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, wishlist, settings, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
 2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
-3. Integrate Cognito and replace client-supplied identities before enabling shared use.
+3. Resolve the AWS SMS SCP restriction and complete live Cognito phone OTP verification before enabling shared use.
 4. Resolve the product decisions in [DATABASE_DESIGN.md](../DATABASE_DESIGN.md) before adding invitations, profile data, or privacy settings.
 5. Implement private profile/address storage and consent-aware retrieval in a separate milestone.
 
 ## Known technical limitations
 
-- Business APIs use client-supplied `user_id` only as temporary development
-  identity. It is forgeable and does not provide production authorization.
+- Protected business APIs now require a Cognito access JWT and use verified
+  `sub`. The verifier and auth flows have only local test coverage because no
+  AWS User Pool is configured. Optional legacy `user_id` fields are ignored by
+  routes but remain in transition schemas.
 - Wishlist, current settings, Events, Participants, and Draws can use DynamoDB.
   The memory backend remains the default.
 - DynamoDB draw/recovery publication is atomic for the current Core-table rows,
   but DynamoDB Local and multi-process fault injection have not been exercised.
   The in-memory backend still has process-local coordination only.
-- The development `user_id` on assignment retrieval is forgeable. The endpoint
-  has no arbitrary participant selector, but verified authentication is needed
-  to ensure a caller cannot claim another participant's identity.
-- Temporary `user_id` authentication remains forgeable even though private data
-  is persisted and event/member checks are enforced in the service and repository.
+- The JWT verifier and auth flows have mock/local test coverage only; the AWS
+  pool is not provisioned, so phone OTP, email verification, and live token
+  issuer/JWKS behavior are not verified.
+- Optional legacy `user_id` fields remain in request schemas for transition
+  compatibility, but protected routes overwrite them with verified `sub`.
 - Full assignment maps are returned to the trusted caller of the pure matcher
   and recovery functions; API/service boundaries must prevent broad disclosure.
 - Recovery metadata is participant-keyed and supports one idempotent response

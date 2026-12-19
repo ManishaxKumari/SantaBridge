@@ -23,17 +23,17 @@ class GiftIdeaCreate(BaseModel):
 
 
 class WishlistSubmitRequest(BaseModel):
-    """Development identity is temporary; production must use verified auth."""
+    """Wishlist data; legacy user_id is optional and ignored by the route."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    user_id: str = Field(min_length=1, max_length=128)
+    user_id: str | None = Field(default=None, min_length=1, max_length=128)
     items: list[GiftIdeaCreate] = Field(max_length=50)
 
     @field_validator("user_id")
     @classmethod
-    def user_id_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
+    def user_id_must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("user_id cannot be empty.")
         return value
 

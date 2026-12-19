@@ -1,7 +1,7 @@
 """Shared API dependencies; replaceable in tests and future app wiring."""
 
 from app.core.config import get_settings
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from app.core.dynamodb import create_dynamodb_resource
 from app.repositories.event_repository import (
     DynamoDBEventRepository,
@@ -34,6 +34,10 @@ from app.services.wishlist_service import WishlistService
 from app.services.settings_service import SettingsService
 from app.services.draw_service import DrawService
 from app.services.withdrawal_service import WithdrawalService
+from app.core.auth import (
+    CognitoAuthService, CognitoConfigurationError, CognitoPrincipal,
+    get_current_principal,
+)
 
 def _build_event_and_participant_repositories() -> tuple[
     EventRepository, ParticipantRepository
@@ -141,6 +145,15 @@ def get_withdrawal_service(
     )
 
 
-def get_current_user_id() -> str:
-    """Temporary unauthenticated local identity; replace with Cognito auth."""
-    return get_settings().dev_organizer_id
+def get_current_user_id(
+    principal: CognitoPrincipal = Depends(get_current_principal),
+) -> str:
+    """Return the verified Cognito ``sub``; clients cannot select this value."""
+    return principal.subject
+
+
+def get_auth_service() -> CognitoAuthService:
+    try:
+        return CognitoAuthService()
+    except CognitoConfigurationError as exc:
+        raise HTTPException(status_code=503, detail="Authentication is not configured.") from exc
