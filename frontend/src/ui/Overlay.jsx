@@ -134,6 +134,9 @@ function Nav() {
         <Link className="nav-signin" to="/login">
           Sign in
         </Link>
+        <Link className="nav-signin nav-signup" to="/signup">
+          Create account
+        </Link>
         <button className="pill pill-small" onClick={() => navigate('/create')}>
           Create event
         </button>

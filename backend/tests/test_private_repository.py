@@ -7,6 +7,7 @@ from moto import mock_aws
 from app.repositories.private_repository import (
     AddressInUseError,
     DynamoDBPrivateRepository,
+    PrivateRepositoryNotFoundError,
     PrivateRepositoryConflictError,
 )
 
@@ -93,8 +94,10 @@ def test_concurrent_or_stale_profile_privacy_updates_are_rejected(private_reposi
     repo.save_privacy("sub-a", "evt-a", 0, True, True, address["address_id"], 1)
     with pytest.raises(PrivateRepositoryConflictError):
         repo.save_privacy("sub-a", "evt-a", 0, False, False, None, None)
-    with pytest.raises(PrivateRepositoryConflictError):
-        repo.update_address("sub-a", address["address_id"], 1, address_fields(city="Pune"))
+    changed = repo.update_address("sub-a", address["address_id"], 1, address_fields(city="Pune"))
+    assert changed["version"] == 2
+    # Updating is allowed, but the old address-version consent is no longer effective.
+    assert repo.get_privacy("sub-a", "evt-a")["consent_address_version"] == 1
 
 
 def test_transactional_delivery_snapshot_requires_current_revealed_assignment(private_repository):
@@ -156,5 +159,5 @@ def test_default_address_is_unique_and_address_owner_is_enforced(private_reposit
     second = repo.create_address("sub-a", address_fields("Work", "Delhi", True))
     addresses = repo.list_addresses("sub-a")
     assert [item["address_id"] for item in addresses if item["is_default"]] == [second["address_id"]]
-    with pytest.raises(PrivateRepositoryConflictError):
+    with pytest.raises(PrivateRepositoryNotFoundError):
         repo.update_address("sub-b", first["address_id"], 1, address_fields(city="Pune"))

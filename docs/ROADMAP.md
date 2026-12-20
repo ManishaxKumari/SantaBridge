@@ -8,11 +8,11 @@ refer to code currently present, not the original project vision.
 | 1. Core matching engine | **Completed** | `constraints.py`, `graph_builder.py`, augmenting-path matching and `validator.py`; tests in `test_matching.py` | None |
 | 2. Preference-aware matching | **Completed** | `preference_scorer.py`, Hungarian weighted matching, seeded tests | Phase 1 |
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
-| 4. Backend development | **In Progress** | Health, event/participant, My Events, invitation create/list/resolve/join/revoke, wishlist, preference/restriction, draw, reveal, own-assignment, and recovery APIs are implemented; address/privacy APIs remain | Phases 1-3 |
-| 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | Organizer/member indexes, conditional backfill, and DynamoDB invitation counters implemented. Live smoke verification passed in `ap-south-1` on 2026-12-20, including My Events role merging and invitation resolve/revocation/rate limits. Read-only backfill preview found zero event rows, zero participant rows, and zero missing indexes, so no writes were applied | Phase 4 contracts; remaining privacy/address persistence and production hardening |
-| 6. Authentication, security, notifications | **In Progress** | Cognito verified `sub` scopes My Events and invitation ownership. Existing pool is configured for PASSWORD as the only first-auth factor, email-only verification and email-only recovery. React OIDC code + PKCE and FastAPI access-token verification are integrated; SMS routes are disabled. Live app E2E and security review remain. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
-| 7. Frontend integration | **In Progress** | React/Vite My Events and invitation flows use authenticated API requests. Invitation metadata reloads from the backend; raw codes remain memory-only and creation is user-triggered. Frontend integration tests cover loading, explicit creation, and revocation. Remaining: browser end-to-end checks and polished auth states | Phase 4 contract; Phase 6 identity |
-| 8. Testing and deployment | **In Progress** for unit/API tests and frontend build; **Not Started** for full live E2E, security review, and deployment | Backend tests and frontend build cover local integration; no cloud deployment, monitoring, or production hardening | Phases 4-7 |
+| 4. Backend development | **In Progress** | Health, event/membership, invitations, wishlist/settings, draw/reveal/recovery, profile, addresses, privacy, member-contact, and delivery-address APIs implemented. Remaining: browser live E2E and production IAM/error review | Phases 1-3 |
+| 5. Database and persistence | **In Progress** | Core and Private tables both provisioned in `ap-south-1`; profile/address/privacy adapters use SantaBridgePrivate and uniquely tagged live smoke verification passed. In-memory adapters remain. IAM least privilege, audit history, retention, backups, and deployment are pending | Phase 4 contracts; AWS credentials and table access |
+| 6. Authentication and security | **In Progress** | Custom email/password SRP, email verification and reset screens use existing Cognito pool; OAuth authorization-code + PKCE and FastAPI JWT validation are integrated. Live browser-to-API run, IAM review, and consent audit are pending | Phases 4-5; Cognito configuration |
+| 7. Frontend integration | **In Progress** | React screens cover auth, mandatory name/mobile onboarding, saved addresses, event-specific consent, member contact, and current-giver delivery address; API calls are wired. Live browser E2E and visual QA across devices remain | Phase 4 contracts; Phase 6 identity |
+| 8. Testing and deployment | **In Progress** for unit/API tests and production build; **Not Started** for live browser E2E, security review, and deployment | Full backend and frontend suites pass; production build passes with a large pre-existing 3D landing-page chunk warning. No application deployment or production monitoring | Phases 4-7 |
 
 ## Phase 1 — Core matching engine — Completed
 
@@ -87,12 +87,17 @@ direct `USER#{sub}` membership and organizer indexes without a client identity
 selector. Invitation endpoints enforce fixed-window subject limits.
 `backend/API_DESIGN.md` documents the contract and remaining limitations.
 
-**Remaining:** finish the live Cognito browser/API check and extend structured
-error and integration coverage.
+Profile onboarding, owner-only address CRUD, event-specific privacy consent,
+member phone contact, and current-giver delivery-address routes are also
+implemented. Profile routes bind verified email from the signed Cognito ID token
+to the access-token `sub`; no client identity selector is used.
+
+**Remaining:** finish a live Cognito browser/API check and complete IAM and
+security review.
 
 **Dependencies:** existing matching/recovery package; agreement on API design.
 
-## Phase 5 - Database and persistence - In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented
+## Phase 5 - Database and persistence - In Progress
 
 **Evidence:** Event and Participant rows use `EVENT#{id}/META`,
 `MEMBER#{participant_id}`, membership guard `USER#{sub}`,
@@ -109,13 +114,19 @@ uses `EVENT#{id}/RECOVERY#{participant_id}`. Wishlists use
 `EVENT#{id}/SETTINGS#RESTRICTIONS#{participant_id}`. Wishlist reads resolve the
 user membership guard and use direct keys. Settings event-prefix queries are
 partition bounded. Private writes condition-check event-open and active-member
-state. The draw adapter stages rows with
+state. Private data uses `SantaBridgePrivate` items `USER#{sub}/PROFILE`,
+`USER#{sub}/ADDRESS#{address_id}`, and
+`USER#{sub}/EVENT#{event_id}#PRIVACY`. Conditional writes protect updates;
+address edits increment a version and consent pins that version so old consent
+cannot silently expose a changed address. The table is live in `ap-south-1`,
+on-demand, with AWS-managed DynamoDB encryption. The draw adapter stages rows with
 conditional writes, verifies the complete giver set/count, and publishes via
 conditional transactions. Recovery atomically advances the event pointer and
 count, withdraws the participant, promotes the new version, supersedes the old
-one, and writes safe retry metadata. Moto tests and live AWS verification in
-`ap-south-1` cover draw/recovery, wishlist/settings persistence, restart reads,
-and history; the verification script removes only its unique temporary rows.
+one, and writes safe retry metadata. Moto tests cover local private repository
+operations. Live AWS verification covers the private table schema, profile and
+address persistence after repository recreation, consent, and transactionally
+authorized current-giver access; its script removes only uniquely tagged rows.
 
 **Limitations:** the API is not deployed. Existing membership rows created
 before the user event index was added need the conditional one-time backfill to
@@ -147,46 +158,46 @@ for password-only first authentication, email-only verification, and email-only
 password recovery. The owner verified actual Cognito email delivery and a login
 redirect. Email and phone are still immutable username attributes; phone OTP
 is off, but a phone identifier may remain usable with a password. The React
-SPA uses OIDC authorization code + PKCE and keeps its
-session in session storage. API requests send the Cognito access token; FastAPI
+SPA retains OIDC authorization code + PKCE and session storage. Branded
+email/password screens use the Cognito SRP SDK for password sign-in, email
+confirmation, and password recovery. API requests send the Cognito access token; FastAPI
 checks RS256 signature, issuer, expiry, token use, and app-client binding, then
 uses the verified `sub`. `/api/v1/auth/me` provides a minimal identity check.
-Backend SMS registration/login endpoints are disabled. Signup, email
-verification, password login, and forgot-password remain on Cognito's managed
-page; the SPA never handles a password or OTP. The requested OIDC scopes are
+Backend SMS registration/login endpoints are disabled. Passwords go from the
+SPA to Cognito over TLS using SRP and never go to the SantaBridge API. The requested OIDC scopes are
 `openid email profile`, and the existing app client allows them.
 
-**Remaining:** complete a live browser-to-API sign-in run with this code and
-interactively verify signup, email confirmation, forgot-password, refresh, and
-sign-out. Remove transitional optional `user_id` schema fields,
-and complete security review. Phone is still an immutable Cognito username
-attribute in the existing pool; it is no longer offered by the app's auth UI
-or SMS routes. PII consent, address management, and notification delivery
-remain unimplemented.
+**Remaining:** complete a live browser-to-API run for signup, email
+confirmation, password reset, token refresh, sign-out and protected APIs.
+Remove transitional optional `user_id` schema fields and complete security
+review. Phone remains a Cognito username attribute in the pool but is not used
+by the custom auth UI; app profile phone is separate unverified data. Consent
+audit history and notification delivery remain unimplemented.
 
 **Dependencies:** configured Cognito pool/client and allowed localhost callback;
 future consent policy and notification design.
 
 ## Phase 7 - Frontend integration - In Progress
 
-**Evidence:** React/Vite event pages exist. `/login` launches Cognito managed
-login; authenticated API calls use access tokens and no longer send
-client-selected `user_id` values.
+**Evidence:** React/Vite has branded Create Account, Sign In, Email Verification,
+and Forgot Password forms. It also has mandatory name/mobile onboarding,
+saved-address CRUD, event privacy choices, member phone view, and current
+recipient address display. Forms call Cognito or FastAPI; they do not use demo
+records. OAuth PKCE remains available.
 
-**Remaining:** run a full live browser flow, recover memberships after local UI
-cache loss, improve auth-loading/error states, and implement future
-profile/contact consent flows.
+**Remaining:** manually exercise the full journey against live Cognito and
+DynamoDB, and do responsive/accessibility QA with users.
 
 **Dependencies:** Phase 4 API contracts, Phase 6 identity, and persistent
 membership query support.
 
 ## Phase 8 - Testing and deployment - In Progress for unit/API tests and frontend build; live E2E/security/deployment pending
 
-**Evidence:** backend unit/API/Moto suites exist. Authentication tests verify
-signatures and claims with signed test JWTs; frontend tests cover the Cognito
-hosted sign-in and logout redirects, and the production build checks
-compilation. Live account registration, password recovery, and browser-to-API
-checks still require an interactive Cognito email inbox flow.
+**Evidence:** backend full suite: 170 tests passed. Frontend suite: 12 tests
+passed. Production Vite build succeeded and reports a large 3D landing-page
+chunk. Cognito/JWT and private repository tests include local or mocked paths;
+live AWS private-data smoke verification is separate. Live browser registration
+and password reset still need interactive mailbox testing.
 There is no cloud deployment, monitoring, or production security review.
 
 **Remaining:** sign in through the local SPA and confirm `/api/v1/auth/me`, test
@@ -198,11 +209,11 @@ out of logs and screenshots.
 
 ## Immediate next priorities
 
-1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, wishlist, settings, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
-2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
-3. Complete the live SPA email/password sign-in, registration, email verification, forgot-password, logout, and `/api/v1/auth/me` checks.
-4. Resolve the remaining profile and privacy decisions before adding those features; rerun the membership backfill preview if legacy event or participant records are imported.
-5. Implement private profile/address storage and consent-aware retrieval in a separate milestone.
+1. Complete interactive Cognito signup, email verification, password reset, login, logout, and profile-onboarding browser checks.
+2. Complete interactive Cognito browser checks for signup, verification, password recovery, login, logout, and profile onboarding.
+3. Add multi-process and fault-injection tests for address/privacy races and draw recovery.
+4. Define PII retention/deletion and consent-audit policies; implement audit history if required.
+5. Harden IAM/KMS, backups, monitoring, API deployment, and production CORS before real-user onboarding.
 
 ## Known technical limitations
 
@@ -213,8 +224,11 @@ out of logs and screenshots.
 - Old development records keyed by hand-entered IDs are not automatically
   linked to Cognito subjects. A secure migration/recreation plan is needed to
   use those records with authenticated accounts.
-- Wishlist, current settings, Events, Participants, and Draws can use DynamoDB;
-  the memory backend remains the default.
+- Profiles, addresses and current event privacy settings can use
+  SantaBridgePrivate; events, members, draws and participant inputs can use
+  SantaBridgeCore. The memory backend remains the default.
+- Private data uses the table's AWS-managed encryption at rest, but scoped IAM
+  roles, append-only consent audit, and account deletion/retention are pending.
 - DynamoDB draw/recovery publication is atomic for the current Core-table rows,
   but DynamoDB Local and multi-process fault injection have not been exercised.
 ,  The in-memory backend still has process-local coordination only.

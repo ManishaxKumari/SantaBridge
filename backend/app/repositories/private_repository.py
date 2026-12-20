@@ -372,7 +372,7 @@ class DynamoDBPrivateRepository:
             "revision": current_revision + 1, "changed_at": now,
         }
         condition = "attribute_not_exists(PK)" if old is None else "revision = :expected"
-        put_values = {} if old is None else {":expected": expected_revision}
+        put_values = {":expected": expected_revision} if old is not None else None
         next_address_revision = int(profile.get("address_revision", 0)) + 1
         actions = [
             {"Update": {
@@ -388,7 +388,7 @@ class DynamoDBPrivateRepository:
             {"Put": {
                 "TableName": self._table_name, "Item": item,
                 "ConditionExpression": condition,
-                "ExpressionAttributeValues": put_values,
+                **({"ExpressionAttributeValues": put_values} if put_values is not None else {}),
             }},
         ]
         if share_address and address_id:
@@ -425,7 +425,14 @@ class DynamoDBPrivateRepository:
             (self._table_name, {"PK": self._pk(recipient_subject), "SK": self._address_sk(address_id)}),
         ]
         response = self._client.transact_get_items(TransactItems=[
-            {"Get": {"TableName": table_name, "Key": self._serialize(key)}}
+            {
+                "Get": {
+                    "TableName": table_name,
+                    # This client comes from a boto3 Resource, so its DynamoDB
+                    # transformation hooks serialize native key values for us.
+                    "Key": key,
+                }
+            }
             for table_name, key in keys
         ])
         rows = [self._deserialize(item.get("Item")) for item in response.get("Responses", [])]
@@ -499,7 +506,16 @@ class DynamoDBPrivateRepository:
     def _deserialize(self, row: dict[str, object] | None) -> dict[str, object] | None:
         if row is None:
             return None
-        return {key: self._deserializer.deserialize(value) for key, value in row.items()}
+        # Resource clients return native Python values after applying their
+        # response transformation; raw low-level clients return AttributeValue
+        # maps. Accept both so the repository works with either adapter.
+        dynamo_types = {"S", "N", "B", "BOOL", "NULL", "M", "L", "SS", "NS", "BS"}
+        return {
+            key: self._deserializer.deserialize(value)
+            if isinstance(value, dict) and len(value) == 1 and next(iter(value)) in dynamo_types
+            else value
+            for key, value in row.items()
+        }
 
     @staticmethod
     def _public_address(row: dict[str, object]) -> dict[str, object]:

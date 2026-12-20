@@ -10,6 +10,7 @@ import Organizer from '../app/event/Organizer.jsx'
 import Invitations from '../app/event/Invitations.jsx'
 import Assignment from '../app/event/Assignment.jsx'
 import Withdraw from '../app/event/Withdraw.jsx'
+import PrivacySettings from '../app/event/PrivacySettings.jsx'
 
 const STEPS = [
   { key: 'open', label: 'Gathering' },
@@ -75,19 +76,38 @@ function OrganizerJoin({ event, joinError }) {
   )
 }
 
-function Roster({ roster, meId }) {
+function Roster({ roster, meId, eventId }) {
+  const [open, setOpen] = useState({})
+  const [contacts, setContacts] = useState({})
+  const [loading, setLoading] = useState(null)
+  const [contactErrors, setContactErrors] = useState({})
+  const revealContact = async (person) => {
+    if (open[person.participant_id]) return setOpen((old) => ({ ...old, [person.participant_id]: false }))
+    setLoading(person.participant_id)
+    setContactErrors((old) => ({ ...old, [person.participant_id]: '' }))
+    try {
+      const item = await api.getParticipantContact(eventId, person.participant_id)
+      setContacts((old) => ({ ...old, [person.participant_id]: item }))
+      setOpen((old) => ({ ...old, [person.participant_id]: true }))
+    } catch (err) {
+      setContactErrors((old) => ({ ...old, [person.participant_id]: err.message }))
+    } finally { setLoading(null) }
+  }
   const active = roster.filter((p) => p.status === 'active')
   const gone = roster.filter((p) => p.status !== 'active')
   return (
     <Panel kicker={`${active.length} taking part`} title="Who’s in">
       <ul className="roster">
         {active.map((p) => (
-          <li key={p.participant_id}>
-            <span className="avatar avatar-sm" aria-hidden="true">
-              {p.display_name.slice(0, 1).toUpperCase()}
-            </span>
-            {p.display_name}
-            {p.participant_id === meId && <span className="tag">you</span>}
+          <li key={p.participant_id} className="roster-person">
+            <button className="roster-profile-button" onClick={() => revealContact(p)} aria-expanded={!!open[p.participant_id]} disabled={loading === p.participant_id}>
+              <span className="avatar avatar-sm" aria-hidden="true">{p.display_name.slice(0, 1).toUpperCase()}</span>
+              <span>{p.display_name}</span>
+              {p.participant_id === meId && <span className="tag">you</span>}
+              {p.participant_id !== meId && <span className="roster-open-hint">{loading === p.participant_id ? 'Loading…' : 'Profile'}</span>}
+            </button>
+            {open[p.participant_id] && <div className="roster-contact">{contacts[p.participant_id]?.mobile_number ? <><strong>{contacts[p.participant_id].mobile_number}</strong><span>Unverified phone · shared for this event</span></> : <span>Phone sharing is off for this event.</span>}</div>}
+            {contactErrors[p.participant_id] && <small className="field-error">{contactErrors[p.participant_id]}</small>}
           </li>
         ))}
         {gone.map((p) => (
@@ -274,6 +294,7 @@ export default function EventDashboard() {
               <Assignment key={`a-${me.userId}`} event={event} userId={me.userId} />
               <Wishlist key={`w-${me.userId}`} event={event} userId={me.userId} />
               <DrawSettings key={`d-${me.userId}`} event={event} userId={me.userId} me={meP} roster={roster} />
+              <PrivacySettings key={`p-${me.userId}`} eventId={eventId} />
             </>
           )}
           {meP && !isActive && !recovery && (
@@ -285,7 +306,7 @@ export default function EventDashboard() {
         <aside className="dash-side">
           {isOrganizer && <Organizer key={`o-${me.userId}`} event={event} activeCount={activeCount} onChange={refresh} />}
           {isOrganizer && <Invitations key={`i-${me.userId}`} event={event} />}
-          <Roster roster={roster} meId={membership?.participant_id} />
+          <Roster roster={roster} meId={membership?.participant_id} eventId={eventId} />
           {isActive && (
             <Withdraw
               key={`x-${me.userId}`}

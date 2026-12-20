@@ -5,11 +5,14 @@ import { AuthProvider } from 'react-oidc-context'
 import { cognitoUserManager, finishCognitoSignIn } from './app/cognito.js'
 import './styles.css'
 import './app/app.css'
+import './app/auth.css'
 import AppShell from './app/AppShell.jsx'
 
 // The 3D landing page is heavy; app screens shouldn't pay for three.js.
 const Landing = lazy(() => import('./pages/Landing.jsx'))
-const Profile = lazy(() => import('./pages/Profile.jsx'))
+const AuthPage = lazy(() => import('./pages/AuthPage.jsx'))
+const Onboarding = lazy(() => import('./pages/Onboarding.jsx'))
+const Addresses = lazy(() => import('./pages/Addresses.jsx'))
 const CreateEvent = lazy(() => import('./pages/CreateEvent.jsx'))
 const JoinEvent = lazy(() => import('./pages/JoinEvent.jsx'))
 const MyEvents = lazy(() => import('./pages/MyEvents.jsx'))
@@ -22,8 +25,13 @@ createRoot(document.getElementById('root')).render(
       <Suspense fallback={<div className="route-loading">Shaking the snow globe…</div>}>
         <Routes>
           <Route path="/" element={<Landing />} />
+          <Route path="/login" element={<AuthPage mode="login" />} />
+          <Route path="/signup" element={<AuthPage mode="signup" />} />
+          <Route path="/verify-email" element={<AuthPage mode="verify" />} />
+          <Route path="/forgot-password" element={<AuthPage mode="forgot" />} />
           <Route element={<AppShell />}>
-            <Route path="/login" element={<Profile />} />
+            <Route path="/onboarding" element={<Onboarding />} />
+            <Route path="/account/addresses" element={<Addresses />} />
             <Route path="/create" element={<CreateEvent />} />
             <Route path="/join" element={<JoinEvent />} />
             <Route path="/join/:eventId" element={<JoinEvent />} />

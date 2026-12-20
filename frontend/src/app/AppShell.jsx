@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from './api.js'
 import { activeProfile, useIdentity } from './identity.js'
@@ -10,7 +10,7 @@ function ProfileMenu() {
   const [open, setOpen] = useState(false)
   const ref = useRef()
   const location = useLocation()
-  const auth = s.auth
+  const navigate = useNavigate()
 
   useEffect(() => {
     const close = (e) => !ref.current?.contains(e.target) && setOpen(false)
@@ -57,8 +57,9 @@ function ProfileMenu() {
           >
             <p className="menu-label">Signed in</p>
             <p className="menu-item">{me.name}</p>
+            <Link className="menu-item" role="menuitem" to="/account/addresses">Saved addresses</Link>
             <hr />
-            <button className="menu-item" role="menuitem" onClick={() => auth.signoutRedirect()}>
+            <button className="menu-item" role="menuitem" onClick={async () => { const { redirectCognitoLogout } = await import('./cognito-auth.js'); await redirectCognitoLogout() }}>
               Sign out
             </button>
           </motion.div>
@@ -70,6 +71,7 @@ function ProfileMenu() {
 
 export default function AppShell() {
   const location = useLocation()
+  const navigate = useNavigate()
   const identity = useIdentity()
   const [apiIdentity, setApiIdentity] = useState(null)
   useEffect(() => {
@@ -79,11 +81,17 @@ export default function AppShell() {
     }
     let current = true
     const expectedSub = identity.auth.user?.profile?.sub
-    api.myIdentity()
-      .then((result) => current && setApiIdentity({ ok: result.sub === expectedSub }))
+    Promise.all([api.myIdentity(), api.getMyProfile()])
+      .then(([result, profile]) => {
+        if (!current) return
+        setApiIdentity({ ok: result.sub === expectedSub })
+        if (profile.onboarding_required && location.pathname !== '/onboarding') {
+          navigate('/onboarding', { replace: true, state: { next: location.pathname, name: identity.auth.user?.profile?.name ?? '' } })
+        }
+      })
       .catch(() => current && setApiIdentity({ ok: false }))
     return () => { current = false }
-  }, [identity.auth.isAuthenticated, identity.auth.user?.profile?.sub])
+  }, [identity.auth.isAuthenticated, identity.auth.user?.profile?.sub, location.pathname, navigate])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [location.pathname])

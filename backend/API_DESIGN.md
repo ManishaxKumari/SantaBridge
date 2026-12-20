@@ -21,8 +21,9 @@ participant preferences/restrictions, draw generation/reveal, own-assignment
 retrieval, and participant withdrawal/recovery. Event, participant, draw,
 wishlist, and settings repositories are selectable between in-memory and
 DynamoDB implementations. Authentication validates Cognito access tokens from
-the configured User Pool. Personal profile/address
-persistence is not implemented.
+the configured User Pool. Authenticated profile, saved-address, event privacy,
+member-contact, and assigned-recipient delivery-address APIs are implemented;
+their private records use the `SantaBridgePrivate` repository.
 
 Public matching functions exported from `app.matching`:
 
@@ -1089,134 +1090,133 @@ count. Memory mode does not provide multi-process or restart guarantees.
    endpoints. Return non-enumerating `404` behavior where event membership
    itself is sensitive.
 
-## 6A. Proposed user profile and sharing APIs (not implemented)
+## 6A. Profile, address, and privacy APIs (implemented)
 
-The endpoints in this section are future contracts for the expanded gifting
-platform. They do not change the currently implemented API contracts. Managed
-email/password login and JWT identity plumbing are implemented; backend SMS
-authentication routes are disabled. Optional legacy `user_id` fields on
-existing request schemas are ignored as identity inputs. Future services must
-continue to derive identity only from a verified Cognito JWT `sub`.
+Cognito owns credentials, email verification, password recovery, and immutable
+identity. The SPA supports branded email/password screens using Cognito SRP and
+keeps the existing hosted authorization-code + PKCE path. FastAPI validates the
+access JWT. Profile routes also require `X-Cognito-ID-Token`; the server verifies
+its signature, issuer, app-client audience, `token_use=id`, verified email claim,
+and matching `sub`. No client-supplied user ID is accepted as identity. Phone
+numbers are user-entered and explicitly marked unverified.
 
-### Registration and profile
+### Profile onboarding
 
-Amazon Cognito owns email/password registration, credential handling, email
-verification, and email-based password recovery. The client uses Cognito-hosted
-flows; SantaBridge must not accept or store passwords or OTP values. Phone
-numbers are not currently stored as application profile data. Cognito `sub` maps to
-one internal `user_id`. Store only necessary profile fields. Phone and email
-are private, encrypted contact attributes and are never returned in event roster
-or assignment responses by default.
+**GET** `/api/v1/users/me/profile` returns the caller's profile, with trusted
+email from the verified Cognito ID token. For a first-time user, example:
 
-**GET/PATCH** `/api/v1/users/me`
+```json
+{
+  "email": "asha@example.com", "email_verified": true,
+  "full_name": null, "mobile_number": null, "mobile_verified": false,
+  "onboarding_complete": false, "onboarding_required": true,
+  "created_at": null, "updated_at": null
+}
+```
 
-- **Purpose:** fetch or update the caller's own display name and optional email.
-- **Request:** `PATCH` accepts `{ "display_name": "Asha", "email": "..." }`;
-  email may be omitted. The user ID and verification flags are server-owned.
-- **Response:** `{ "user_id": "usr_opaque", "display_name": "Asha",
-  "email": null, "email_verified": false, "phone_verified": true }`.
-  Phone number itself is not included in this general profile response.
-- **Authorization:** verified Cognito principal only; no organizer exception and
-  no arbitrary user selector. `401` invalid/missing token, `422` invalid fields.
+**PUT** `/api/v1/users/me/profile` accepts `{ "full_name": "Asha Sen",
+"mobile_number": "+919876543210" }` and returns the same response shape with
+profile timestamps. Name is 1–120 characters; mobile is E.164 format. Email,
+verification flags, and Cognito `sub` cannot be set in the request. Profile is
+keyed by the verified `sub`. Statuses: `200`, `401`, `403` for an unverified or
+missing Cognito email, `422` invalid input.
 
 ### Saved addresses
 
-**GET/POST** `/api/v1/users/me/addresses`; **PATCH/DELETE**
-`/api/v1/users/me/addresses/{address_id}`
+**GET/POST** `/api/v1/users/me/addresses`; **PUT/DELETE**
+`/api/v1/users/me/addresses/{address_id}`. The authenticated owner is the only
+caller allowed to use these routes. POST/PUT body:
 
-- **Purpose:** maintain saved delivery addresses owned by the caller.
-- **Request:** `POST` accepts a label and delivery-required fields, for example
-  `{ "label": "Home", "recipient_name": "Asha", "address_lines": ["..."],
-  "locality": "...", "region": "...", "postal_code": "...",
-  "country_code": "IN" }`. `PATCH` changes those caller-owned fields.
-- **Response:** address ID, label, address fields, and timestamps. Only the
-  authenticated owner can list or retrieve them.
-- **Authorization:** verified owner only; event organizers, members, and
-  assigned givers cannot use these routes to browse a user's saved addresses.
-  `DELETE` returns `409` if the address is selected by active event consent
-  until the user revokes consent or selects a replacement. `404` for a
-  non-owned/unknown ID; `422` for invalid address fields.
+```json
+{
+  "label": "Home", "recipient_name": "Asha Sen",
+  "address_lines": ["10 Example Road", "Flat 2"],
+  "city": "Kolkata", "state": "West Bengal", "postal_code": "700001",
+  "country_code": "IN", "is_default": true
+}
+```
 
-Do not include phone or email fields in an address response. Encrypt address
-content at rest and never log request/response bodies.
+PUT also requires `expected_version` (positive integer). `GET` returns
+`{ "items": [<AddressResponse>] }`; create returns `201 AddressResponse`,
+update returns `200 AddressResponse`, delete returns `204`. Address responses
+include opaque ID, all address fields, default flag, version, and timestamps,
+but no email or phone. Address lines are limited to 1–3 entries; country code
+is two uppercase letters. `404` for an unknown or non-owned ID; `409` for a
+stale version or delete while an active consent still selects that address;
+`422` for invalid input. Editing increments the address version; consent pinned
+to an old version becomes ineffective and must be explicitly granted again.
 
-### Event-scoped phone sharing
+### Event-specific consent
 
-Phone visibility and address sharing are independent permissions. Each defaults
-to `false` per event and is controlled by the participant, not the organizer.
+**GET/PUT** `/api/v1/events/{event_id}/participants/me/privacy`. Both permissions
+default to `false`. PUT requires the caller's current revision:
 
-**GET** `/api/v1/events/{event_id}/participants/me/privacy`
+```json
+{
+  "share_phone": true, "share_address": true,
+  "selected_address_id": "addr_opaque", "expected_revision": 0
+}
+```
 
-- **Purpose:** read the caller's own event sharing settings.
-- **Response:** `{ "event_id": "evt_opaque", "phone_visible_to_members": false,
-  "share_delivery_address": false, "selected_address_id": null,
-  "revision": 1 }`.
-- **Authorization:** caller must be an active member of that event. This reveals
-  only their own settings.
+When `share_address` is false, `selected_address_id` must be null. The response
+shape is `{ "event_id": "evt_opaque", "share_phone": true,
+"share_address": true, "selected_address_id": "addr_opaque",
+"consent_address_version": 1, "revision": 1, "changed_at": "..." }`.
+The selected address ID is visible only to its owner. Enable requires an
+onboarded active event participant and an address owned by that user. PUT with
+false revokes immediately. Statuses: `200`, `401`, `403` non-active member,
+`404` event missing, `409` stale revision, missing onboarding or invalid owned
+address, and `422` invalid request. Organizers do not edit another member's
+consent.
 
-**PUT** `/api/v1/events/{event_id}/participants/me/privacy/phone`
+### Consented phone view
 
-- **Request:** `{ "phone_visible_to_members": true }`.
-- **Response:** updated phone setting and revision; no phone value.
-- **Authorization:** caller must be the active participant whose consent is
-  being changed. Enabling requires a verified phone. `409` if identity has no
-  verified phone; `403`/`404` if caller is not an active member. Organizer
-  cannot change it for someone else.
+**GET** `/api/v1/events/{event_id}/participants/{participant_id}/contact`
+returns `{ "event_id": "evt_opaque", "participant_id": "par_opaque",
+"display_name": "Asha Sen", "mobile_number": "+919876543210",
+"mobile_verified": false }`. If target consent is off or no profile phone is
+available, `mobile_number` is null. Caller and target must both be active in
+the same event. The organizer has no bypass. Roster responses never include
+phone. Statuses: `200`, `401`, `403` caller/target membership denied, `404`
+event missing.
 
-**GET** `/api/v1/events/{event_id}/participants/{participant_id}/profile`
+### Delivery address for the current giver
 
-- **Purpose:** show a member's event profile and, only when allowed, their
-  verified phone number.
-- **Response:** `{ "participant_id": "par_opaque", "display_name": "Asha",
-  "phone_number": "+91..." }`; when the target has not opted in or has no
-  verified number, `phone_number` is `null` (do not expose verification state).
-- **Authorization:** caller must be an active member of the same event; target
-  must be an active participant there; target's event phone consent must be true
-  and number verified before returning the number. A roster-list call never
-  returns phone numbers. Organizer role grants no bypass; an organizer with an
-  active participant record is checked like any other member. `404` for a
-  missing/non-member target to avoid cross-event enumeration; `403` caller is
-  not an active member.
+**GET** `/api/v1/events/{event_id}/assignments/me/delivery-address` returns the
+current recipient's consented address only after reveal. Example:
 
-### Event-scoped delivery-address consent and retrieval
+```json
+{
+  "event_id": "evt_opaque", "draw_version": 3,
+  "recipient": { "participant_id": "par_recipient", "display_name": "Asha Sen" },
+  "delivery_address": {
+    "address_id": "addr_opaque", "label": "Home", "recipient_name": "Asha Sen",
+    "address_lines": ["10 Example Road"], "city": "Kolkata",
+    "state": "West Bengal", "postal_code": "700001", "country_code": "IN",
+    "is_default": true, "version": 1, "created_at": "...", "updated_at": "..."
+  }
+}
+```
 
-**PUT** `/api/v1/events/{event_id}/participants/me/privacy/delivery-address`
+Only the active current giver in the latest revealed version can retrieve it;
+the recipient must still be active and have consent pinned to the current owned
+address version. Organizer status alone grants no access. Reads use a
+cross-table `TransactGetItems` snapshot. Recovery/version publication or
+withdrawal immediately denies the previous giver after the new version/status
+is committed. No phone, email, assignment map, or other saved address is
+included. Statuses: `200`, `401`, `403` non-member/no consent/withdrawn target,
+`404` event missing, `409` draw not revealed or assignment unavailable.
+Previously viewed data cannot be recalled.
 
-- **Enable request:** `{ "share_delivery_address": true,
-  "selected_address_id": "addr_opaque" }`.
-- **Revoke request:** `{ "share_delivery_address": false,
-  "selected_address_id": null }`.
-- **Response:** consent state, selected address ID (visible only to its owner),
-  and revision. The address content is never included.
-- **Authorization:** caller must be the active participant who owns the event
-  membership. On enable, address must belong to that user's private address
-  list. On revoke, clear the selected address and make later reads fail. No
-  organizer or giver may change consent. `404` if address is not caller-owned;
-  `409` if event/membership state disallows changes; `422` malformed input.
-  Audit the consent transition without storing address content.
+### Persistence details and limitations
 
-**GET** `/api/v1/events/{event_id}/assignments/me/delivery-address`
-
-- **Purpose:** return the assigned recipient's currently consented delivery
-  address after reveal.
-- **Response:** `{ "event_id": "evt_opaque", "draw_version": 3,
-  "recipient": { "participant_id": "par_recipient",
-  "display_name": "Asha" }, "delivery_address": { "label": "Home",
-  "recipient_name": "Asha", "address_lines": ["..."], "locality": "...",
-  "region": "...", "postal_code": "...", "country_code": "IN" } }`.
-  No phone number, email, unrelated saved addresses, or preference data is
-  returned.
-- **Authorization:** caller must resolve from verified Cognito identity to an
-  active participant in this event. Event and latest draw must be revealed and
-  valid; only the caller's current giver assignment is read. Its recipient must
-  be active and have current event consent enabled with a selected address that
-  still belongs to that recipient. No organizer bypass. `403` caller is not an
-  active participant; `404` event/participant not found; `409` not revealed,
-  stale/inconsistent draw, withdrawn recipient, revoked consent, or unavailable
-  selected address. Use fresh transactionally consistent reads; do not cache
-  responses. Recovery automatically changes which giver may retrieve the
-  address based on the new current assignment. A previous disclosure cannot be
-  recalled.
+`SantaBridgePrivate` stores `PK=USER#{cognito_sub}, SK=PROFILE`,
+`PK=USER#{cognito_sub}, SK=ADDRESS#{address_id}`, and
+`PK=USER#{cognito_sub}, SK=EVENT#{event_id}#PRIVACY`. This table is configured
+in `ap-south-1`, on-demand, string PK/SK, AWS-managed DynamoDB encryption.
+Memory repositories remain available. AWS IAM has not yet been separated into
+least-privilege application roles; this is not a production deployment. There
+is no consent audit-history entity or notification delivery yet.
 
 ### Sensitive endpoint authorization matrix
 
@@ -1278,8 +1278,10 @@ must impose country-aware validation and maximum sizes before implementation.
 - Current join uses a temporary body `user_id`; production join should use a
   verified identity and an invitation token. Decide whether invitation links
   are single-use, expiring, revocable, and transferable.
-- Authentication is planned around Cognito JWTs, but claim mapping and account
-  linking are not implemented.
+- Authentication uses Cognito access-token JWT validation. Profile endpoints
+  additionally validate the Cognito ID token to obtain the verified email. Old
+  development records keyed by manually entered IDs are not automatically
+  linked to Cognito subjects.
 - The proposed event states are `open`, `drawn`, `revealed`, and `closed`.
   Decide how deadlines transition state and whether a revealed event can later
   be closed while assignment retrieval remains available.

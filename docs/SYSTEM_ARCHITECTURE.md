@@ -8,10 +8,13 @@ DynamoDB Local setup is documented, and the Core table is provisioned in AWS
 `ap-south-1`; the API itself is not deployed. A Cognito User Pool and app client
 are manually configured in `ap-south-1`; the pool is configured for password
 first factor, email-only verification, and email-only recovery. The React SPA
-uses OIDC authorization code + PKCE and FastAPI
-verifies access JWTs. A complete live browser-to-API run is still pending.
-Lambda, API Gateway, EventBridge, Amplify hosting, user addresses, and event
-privacy/sharing features are not implemented.
+uses branded email/password SRP screens and retains the hosted OIDC
+authorization-code + PKCE path. FastAPI verifies access JWTs; profile routes
+also verify the signed ID token for trusted email. Profile, saved addresses,
+event consent, and controlled contact/address APIs are implemented. The
+`SantaBridgePrivate` table is provisioned in `ap-south-1` and its repository
+path has live smoke coverage. A live browser-to-API run remains pending. Lambda,
+API Gateway, EventBridge, and Amplify hosting are not deployed.
 
 See [Database Design](../DATABASE_DESIGN.md) for the proposed DynamoDB schema,
 access patterns, authorization details, transaction plan, and migration path;
@@ -25,10 +28,11 @@ flowchart TB
   subgraph Implemented[Implemented local application]
     Client[React SPA or Swagger/HTTP client]
     FastAPI[FastAPI app]
-    Routes[Health, Cognito auth, event, membership, invitation, participant, wishlist, settings, draw, assignment routes]
-    Services[Event, membership, invitation, participant, wishlist, settings, draw, withdrawal services]
-    Repositories[In-memory or DynamoDB Event, Participant, Invitation, Draw, Wishlist, and Settings repositories]
-    DB[(Configured DynamoDB Core table or DynamoDB Local)]
+    Routes[Health, Cognito auth, event, membership, invitation, participant, wishlist, settings, draw, assignment, profile, address, privacy routes]
+    Services[Event, membership, invitation, participant, wishlist, settings, draw, withdrawal, private-data services]
+    Repositories[In-memory or DynamoDB repository adapters]
+    DB[(SantaBridgeCore or DynamoDB Local)]
+    PrivateDB[(SantaBridgePrivate in ap-south-1)]
     Match[Pure Python matching and recovery package]
     Tests[Pytest unit and API tests]
     CurrentCognito[Existing Cognito User Pool / managed login]
@@ -36,6 +40,7 @@ flowchart TB
     Client -->|Bearer access JWT| FastAPI --> Routes --> Services
     Services --> Repositories
     Repositories --> DB
+    Repositories --> PrivateDB
     Services --> Match
     Tests --> Services
     Tests --> Match
@@ -77,21 +82,22 @@ and EventBridge do not share an atomic transaction.
 | DynamoDB Invitation repository | Implemented; selectable | Stores only a SHA-256 digest, expiration and revocation metadata in `SantaBridgeCore`; organizer event index supports revocation without scans. |
 | User event indexes | Implemented for new records | Membership writes `USER#{CognitoSub}` / `EVENT#{eventId}` transactionally; event creation writes `USER#{CognitoSub}` / `OWNED#{eventId}` transactionally. My Events merges them with direct partition queries. Legacy rows are backfilled conditionally by the maintenance script. |
 | Invitation rate limit | Implemented | DynamoDB stores one fixed-window counter per hashed Cognito subject/action. Create: 5/hour; resolve: 30/minute; join: 10/minute; revoke: 10/hour. Responses use `429` and `Retry-After`; API Gateway has an additional stage throttle. |
-| Other repositories | In-memory only / not implemented | User profiles, addresses, event privacy, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
+| Private profile/address/privacy repository | Implemented; selectable | `USER#{sub}/PROFILE`, `USER#{sub}/ADDRESS#{id}`, and `USER#{sub}/EVENT#{event_id}#PRIVACY` rows live in SantaBridgePrivate. An in-memory adapter remains for tests. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
 | Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client is configured for password first factor, email verification and recovery. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. SMS routes are disabled. Automated tests cover signed test JWTs; live SPA flow still needs end-to-end verification. |
-| User/contact profile and saved addresses | Not implemented | Cognito owns sign-in identity; no application profile, phone/email management UI, or address repository/API exists. |
-| Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
+| User/contact profile and saved addresses | Implemented; live persistence verified | Mandatory full name/mobile onboarding, optional saved addresses, owner-only CRUD. Mobile is unverified; verified email comes from the Cognito ID token. |
+| Event privacy and address consent | Implemented; live repository verification complete | Independent phone/address consent defaults false. Consented phone is visible only to active event members; address is visible only to the current giver after reveal while consent/address version and membership remain valid. No organizer bypass. |
 | AWS deployment | Not implemented | Core DynamoDB and Cognito pool/client exist in `ap-south-1`; API hosting is not deployed. Lambda, API Gateway, EventBridge, Amplify hosting, and production IAM hardening remain future work. |
 | Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
 ### Current routes and services
 
-Current API capabilities include event creation/retrieval and My Events membership listing (persistable through DynamoDB); expiring, revocable invitation creation/resolve/join flows; participant join,
-roster, and withdrawal; self-service wishlist; self-service preferences and
-restrictions; organizer draw generation/reveal; own-assignment retrieval; and
-withdrawal recovery before reveal and after reveal. The exact paths and current
-development request identity are documented in [API Design](../backend/API_DESIGN.md).
+Current API capabilities include event creation/retrieval and My Events; expiring,
+revocable invitations; participant join/roster/withdrawal; private wishlist,
+preferences and restrictions; draw/reveal/own-assignment; profile onboarding,
+saved addresses, event consent, consented member contact, and current-giver
+delivery-address retrieval. Exact contracts are in
+[API Design](../backend/API_DESIGN.md).
 
 ## 3. Current matching architecture
 
@@ -152,7 +158,10 @@ flowchart LR
 
 ## 5. Proposed logical data model
 
-These entities are planned, not implemented as persistent records:
+This conceptual model spans implemented and planned records. User profiles,
+saved addresses, and current privacy consent now use SantaBridgePrivate;
+notification outbox, append-only consent history, and audit entities remain
+planned.
 
 ```mermaid
 erDiagram
@@ -176,11 +185,12 @@ erDiagram
 
 The recommended physical layout is two DynamoDB tables:
 
-- **SantaBridgeCore:** events, invitations (digest only), membership, event
-  privacy, wishlists, settings, draw metadata, assignment rows, consent history,
-  recovery history, audit events, and notification outbox records.
-- **SantaBridgePrivate:** Cognito-subject mapping, minimum user profile/contact
-  data, and saved addresses. Stricter IAM and KMS access than Core.
+- **SantaBridgeCore:** events, invitations (digest only), membership, wishlists,
+  settings, draw metadata, assignment rows, and recovery history. Append-only
+  consent history, audit events, and notification outbox records are planned.
+- **SantaBridgePrivate:** profiles, unverified mobile contact, saved addresses,
+  and current per-event privacy consent. It uses AWS-managed DynamoDB encryption;
+  narrower IAM roles and a customer-managed KMS key remain planned.
 
 The full item key design and access-pattern matrix are in
 [DATABASE_DESIGN.md](../DATABASE_DESIGN.md). Physical tables do not map one to
@@ -190,17 +200,17 @@ one to the logical entities.
 
 ### Identity mapping
 
-The SPA redirects users to the existing Cognito managed login page. OIDC
-authorization code + PKCE returns a one-time code to the registered frontend
-callback, where the OIDC client exchanges it and stores the session in
-`sessionStorage`. The app sends only the access token to FastAPI. The API
+The branded SPA uses Cognito SRP for email/password sign-in and Cognito APIs for
+email confirmation and password recovery. It retains OIDC authorization code +
+PKCE and the managed login fallback. Both paths store tokens in browser session
+storage and send the access token to FastAPI. Profile routes also send the ID
+token in a separate header so FastAPI can verify the email claim. The API
 validates the signature using the user pool JWKS plus issuer, expiry, token-use,
 and client binding, and passes the verified `sub` to services. The existing
 pool's first-auth factor is `PASSWORD`; email is the only auto-verified
-attribute and verified email is the only recovery channel. Registration,
-password login, email verification, and password recovery happen on Cognito's
-managed page, not in app forms. SMS routes are disabled. The application has
-not yet been exercised end-to-end through a live token and protected API call.
+attribute and verified email is the only recovery channel. SMS routes are
+disabled. The application has not yet been exercised end-to-end through a live
+browser token and protected API call.
 There is no separate internal Users table; legacy body `user_id` values are
 ignored as identity inputs. The existing pool still has both `email` and
 `phone_number` in immutable `UsernameAttributes`; password is the only first
@@ -211,12 +221,12 @@ pool and a user migration.
 ### Phone-number visibility
 
 Phone sharing is a per-event consent separate from address consent. It defaults
-off, can be enabled only by the active participant who owns the phone, and is
-effective only for a verified number. General roster responses never contain
-phone numbers. A profile-detail service checks caller active membership, target
-active membership in the same event, verified target phone, and target event
-consent. Organizer status grants no bypass; an organizer who is also an active
-member is subject to the same check.
+off and can be enabled only by the active participant who owns the phone.
+Mobile numbers are unverified and the authorized contact response says so.
+General roster responses never contain phone numbers. The service checks caller
+and target active membership in the same event and target event consent.
+Organizer status grants no bypass; an organizer who is also an active member is
+subject to the same check.
 
 ### Delivery-address visibility
 

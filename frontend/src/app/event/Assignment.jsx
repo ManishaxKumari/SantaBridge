@@ -60,6 +60,7 @@ export default function Assignment({ event, userId }) {
   const [error, setError] = useState(null)
   const [change, setChange] = useState(null)
   const [wishlist, setWishlist] = useState(null)
+  const [deliveryAddress, setDeliveryAddress] = useState(null)
 
   const fetchIt = async () => {
     setBusy(true)
@@ -68,6 +69,9 @@ export default function Assignment({ event, userId }) {
       const a = await api.myAssignment(event.event_id, userId)
       // Their wishlist is a bonus: if it fails, still show who they drew.
       api.recipientWishlist(event.event_id).then(setWishlist, () => setWishlist(null))
+      // Address is independently consented and is returned only to this current
+      // giver after reveal. A denied response simply means no address was shared.
+      api.getRecipientDeliveryAddress(event.event_id).then(setDeliveryAddress, () => setDeliveryAddress(null))
       const prev = seenFor(null, event.event_id, userId) // latest, not render-time
       if (prev?.recipientId && prev.recipientId !== a.recipient.participant_id) setChange('changed')
       else if (prev?.drawVersion && prev.drawVersion < a.draw_version) setChange('kept')
@@ -146,6 +150,7 @@ export default function Assignment({ event, userId }) {
               {wishlist?.recipient_participant_id === assignment.recipient.participant_id && (
                 <TheirWishlist wishlist={wishlist} event={event} />
               )}
+              {deliveryAddress?.recipient?.participant_id === assignment.recipient.participant_id && <div className="delivery-address-card"><p className="kicker kicker-sm">A place to send a little joy</p><strong>{deliveryAddress.delivery_address.label}</strong><address>{deliveryAddress.delivery_address.recipient_name}<br />{deliveryAddress.delivery_address.address_lines.join(', ')}<br />{deliveryAddress.delivery_address.city}, {deliveryAddress.delivery_address.state} {deliveryAddress.delivery_address.postal_code}<br />{deliveryAddress.delivery_address.country_code}</address></div>}
               <button className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>
                 Hide
               </button>

@@ -1,15 +1,16 @@
 # DynamoDB Database Design
 
-**Status: design plus partial implementation.** Event, Participant, Draw,
+**Status: implemented in part and live AWS verified.** Event, Participant, Draw,
 Assignment, draw-version history, reveal state, withdrawal-recovery records,
-Wishlists, Preferences, and Restrictions have DynamoDB adapters. Moto tests and live AWS verification cover the current
-Core-table paths. The single `SantaBridgeCore` table is provisioned in AWS
-`ap-south-1` with `PK`/`SK` keys and pay-per-request billing. Editable wishlist,
-preference, and restriction repositories use this table; the inputs used by a
-draw are also snapshotted into that draw version for recovery. Cognito API/JWT
-integration code exists, but no User Pool is provisioned because an AWS
-Organizations SCP denies SMS account/spend inspection. Private contact/address
-storage and AWS hosting remain unimplemented.
+Wishlists, Preferences, Restrictions, Profiles, Saved Addresses, and current
+event privacy consent have repository adapters. The AWS account has both
+`SantaBridgeCore` and `SantaBridgePrivate` in `ap-south-1`. Private is on-demand,
+has string `PK`/`SK`, and uses DynamoDB server-side encryption with the AWS
+managed key. Moto tests and uniquely tagged live smoke records cover private
+profile/address/consent persistence and current-giver address authorization.
+Cognito is manually configured and the SPA uses its existing PKCE path plus
+branded direct SRP/email screens. No AWS hosting is deployed, and table IAM is
+not yet least-privilege hardened.
 This document describes the full proposed platform and marks the currently
 implemented key subset below. See [System Architecture](docs/SYSTEM_ARCHITECTURE.md),
 [API Design](backend/API_DESIGN.md), and [Roadmap](docs/ROADMAP.md).
@@ -30,13 +31,13 @@ written replacement.
 | Separate table per entity | Simple entity-specific shapes and IAM boundaries | Too many tables and indexes to operate; transactions still need cross-table coordination; access patterns often require joins in application code |
 | **Two-table proposal** | Event/workflow data is queryable together; direct identifiers and saved addresses sit behind a narrower IAM/KMS boundary | Cross-table reads are service-coordinated; a transaction cannot cover both tables unless both participate in one DynamoDB transaction; requires careful repository boundaries |
 
-**Recommendation:** use two physical tables, not one table per entity. The current Event/Participant/Draw milestone uses only `SantaBridgeCore`; `SantaBridgePrivate` remains a later phase.
+**Recommendation:** use two physical tables, not one table per entity. `SantaBridgeCore` stores event workflow; `SantaBridgePrivate` stores user-owned contact details and addresses.
 
 1. **SantaBridgeCore** stores event workflow and private event-scoped records.
    It contains identity references, not phone numbers or postal addresses.
-2. **SantaBridgePrivate** stores user contact details and saved addresses. It
-   has a narrower role policy and a customer-managed KMS key with tightly
-   limited decrypt permissions.
+2. **SantaBridgePrivate** stores user contact details, addresses, and per-user
+   event consent. It currently uses the AWS-managed DynamoDB KMS key. A narrower
+   application role and customer-managed key remain a future security task.
 
 Both tables can participate in DynamoDB transactions. Application routes and
 clients receive no direct table credentials; only backend service roles access
@@ -60,14 +61,23 @@ the event version-pointer protocol.
 
 The `SantaBridgePrivate` table uses `PK` and `SK` as well:
 
-- User profile: `PK = USER#{user_id}`, `SK = PROFILE`.
-- Saved address: `PK = USER#{user_id}`, `SK = ADDRESS#{address_id}`.
-- Cognito mapping: `PK = COGNITO#{cognito_sub}`, `SK = USER`.
+- User profile: `PK = USER#{cognito_sub}`, `SK = PROFILE`.
+- Saved address: `PK = USER#{cognito_sub}`, `SK = ADDRESS#{address_id}`.
+- Event privacy: `PK = USER#{cognito_sub}`,
+  `SK = EVENT#{event_id}#PRIVACY`.
+- No separate Cognito mapping item is needed: the immutable Cognito `sub` is
+  the application profile key.
 
 ### Currently implemented key subset
 
-Only `SantaBridgeCore` is currently provisioned. It uses string `PK` and `SK`
-attributes and no secondary indexes for the implemented entities:
+Both tables are provisioned in the AWS account. They use string `PK` and `SK`
+attributes. Private profile, address, and consent rows use no secondary index:
+
+- Profile: `USER#{sub}` / `PROFILE`.
+- Address: `USER#{sub}` / `ADDRESS#{address_id}`.
+- Privacy: `USER#{sub}` / `EVENT#{event_id}#PRIVACY`.
+
+Current Core records use no secondary indexes for these entities:
 
 - Event: `PK=EVENT#{event_id}`, `SK=META`.
 - Participant: `PK=EVENT#{event_id}`, `SK=MEMBER#{participant_id}`.
@@ -97,9 +107,9 @@ separate tables. Retention is a proposal that needs product and legal review.
 
 | Entity / table | PK / SK | Important attributes and relationships | Retention and deletion |
 |---|---|---|---|
-| User profile / Private | `USER#{user_id}` / `PROFILE` | `user_id`, optional `display_name`, encrypted `phone_e164`, `phone_verified_at`, optional encrypted `email`, `email_verified_at`, `cognito_sub` reference. Cognito owns credentials and OTP; app stores no OTP. | User-controlled profile update/delete; remove contact data on account deletion subject to legal retention. Keep only minimum audit references after deletion. |
-| Cognito identity mapping / Private | `COGNITO#{sub}` / `USER` | Internal `user_id`, mapping status, timestamps. Unique mapping is enforced by conditional `PutItem`; Cognito `sub` is the immutable external identity. | Retain only while account exists, except minimal security audit. Never accept a `user_id` from the client as authenticated identity. |
-| User address / Private | `USER#{user_id}` / `ADDRESS#{address_id}` | User-owned label (`Home`, `Work/Hostel`, custom), recipient name if needed, normalized address fields, country/postal code, encrypted address payload, timestamps. Address is not copied into event rows. | User can edit/delete. A referenced address cannot be deleted silently if active consent depends on it: revoke consent first or require a replacement. Retention/deletion policy needs jurisdictional review. |
+| User profile / Private | **Implemented:** `USER#{cognito_sub}` / `PROFILE` | Full name, E.164 mobile number, onboarding flag, address revision, timestamps. Email is sourced from verified signed Cognito ID token and is not duplicated here. Mobile is unverified; API returns `mobile_verified=false`. | Profile/address deletion lifecycle and retention period are not implemented; product/legal retention decision remains open. |
+| Cognito identity mapping / Private | Not a separate item | Cognito `sub` is used directly as the user partition key; no client-supplied internal `user_id` mapping is needed for these APIs. | Account linking/migration from old development IDs remains future work. |
+| User address / Private | **Implemented:** `USER#{cognito_sub}` / `ADDRESS#{address_id}` | Label, recipient name, 1–3 address lines, city, state, postal code, country code, default flag, version, timestamps. Address content is not copied into event rows. | Owner may edit/delete. Edit increments version and invalidates old consent. Delete returns conflict until the owner revokes stored consent selecting that ID. |
 | Event / Core | `EVENT#{event_id}` / `META` | Organizer `user_id`, name, budget amount/currency, join/wishlist deadlines, `join_deadline_epoch` for conditional join checks, `status`, `draw_version`, active participant count, participant roster revision, optional capacity, creation/update timestamps, and `schema_version`. | Organizer close/delete policy unresolved. Keep metadata while active; delete/anonymize under approved retention policy. |
 | Event invitation / Core | **Implemented:** lookup `INVITE#{sha256_digest}` / `META`; event index `EVENT#{event_id}` / `INVITATION#{invitation_id}` | Store invitation ID, event ID, digest, creator, expiry epoch/time, revoked state, and timestamps. Organizer listing queries the event index and projects only ID, timestamps, and revoked state; it never returns the code or digest. Raw high-entropy code is returned once and never stored. Codes can be reused until expiry/revocation; use-count caps are not implemented. | Expiry is checked at use time; TTL cleanup is not configured. Retention/cleanup policy remains open. |
 | Invitation rate limit / Core | **Implemented:** `RATE#INVITATION#{sha256(subject_and_action)}` / `COUNTER` | Atomic fixed-window `window_start_epoch` and `request_count`; one row per verified subject and action. Conditional updates enforce limits without scans. | Old window rows are overwritten on the next request; no TTL is required. Per-IP limiting and abuse monitoring remain future work. |
@@ -107,13 +117,13 @@ separate tables. Retention is a proposal that needs product and legal review.
 | Membership uniqueness guard / Core | `EVENT#{event_id}` / `USER#{user_id}` | Participant ID and creation time. Written in the same transaction as membership. Prevents one user joining the same event twice with a strongly consistent direct key. | Delete only when membership is fully removed and no event history requires the identity link. |
 | User event indexes / Core | **Implemented:** `USER#{cognito_sub}` / `EVENT#{event_id}` for membership; `USER#{cognito_sub}` / `OWNED#{event_id}` for organizer ownership | Membership row has participant/event IDs, display name, status, and join time; owned row has event ID and creation time. Membership is written with the participant transaction; owner index is written transactionally with event creation. My Events merges both, returning a single item when organizer is also a member. | Membership status updates transactionally on withdrawal. Idempotent `backend/scripts/backfill_user_event_indexes.py` scans legacy Core rows and conditionally inserts only missing indexes; dry-run is default. |
 | Participant ID lookup / Core | `PARTICIPANT#{participant_id}` / `MEMBERSHIP` | Event ID and user ID mapping. Written transactionally with the member and uniqueness guard; lets the current `set_status(participant_id, ...)` interface find its event row without a scan/GSI. | Delete with its membership only when no retained event history requires the identity link. |
-| Event privacy settings / Core | `EVENT#{event_id}` / `PRIVACY#{participant_id}` | Independent booleans `phone_visible_to_members` and `share_delivery_address`; optional `selected_address_id`; consent revision, changed time, participant ID. Defaults are both false. Only active member can update own row. | Retain consent history in audit with minimal fields; current setting can be deleted/anonymized with membership under retention policy. |
+| Event privacy settings / Private | **Implemented:** `USER#{cognito_sub}` / `EVENT#{event_id}#PRIVACY` | Independent `share_phone` and `share_address`; selected address ID and pinned address version; revision and changed time. API defaults both to false. Conditional writes reject stale revisions and address-version races. | No append-only consent history yet. Current row is retained; deletion/account lifecycle and retention need a product/legal decision. |
 | Wishlist / Core | `EVENT#{event_id}` / `WISHLIST#{participant_id}` | **Implemented:** one bounded item per participant with `user_id`, submitted flag, item list (product name, optional description, user-estimated price, event currency, Amazon search URL), general discovery query/link, and update time. Repository writes condition-check open event and active matching membership; reads resolve `USER#{user_id}` and directly fetch only that member's row. No external Amazon data. | Private; delete/anonymize after event retention period. Schema limits 50 items and field sizes, but no explicit byte-size preflight is implemented; stay below DynamoDB's 400 KB item limit. |
 | Preferences / Core | `EVENT#{event_id}` / `SETTINGS#PREFERENCES#{participant_id}` | **Implemented:** preferred giver IDs and update time. IDs remain in receiver → preferred givers form expected by matching. Writes condition-check open event and active membership. | Private soft input; delete/anonymize after event retention. Never put values in logs. |
 | Restrictions / Core | `EVENT#{event_id}` / `SETTINGS#RESTRICTIONS#{participant_id}` | **Implemented:** forbidden giver IDs, forbidden recipient IDs, and update time. Service retains existing directed edge semantics. Writes condition-check open event and active membership. | Private hard input; delete/anonymize after event retention. Never put values in logs. |
 | Draw version / Core | `EVENT#{event_id}` / `DRAW#{version: 10-digit padded}` | **Implemented:** version, state (`staging`, `drawn`, `revealed`, `superseded`, `failed`), active participant ID snapshot/count, hard forbidden-pair snapshot, soft preferred-giver snapshot, generation time, assignment count, staging expiry, superseded version. No assignment map. The event `META.draw_version` remains the current pointer. | Previous versions are preserved. Disclosed assignments cannot be undisclosed. Staging records are excluded from reads; failed/expired staging records can be removed with the repository cleanup operation after verifying the event pointer remains older. |
 | Assignment / Core | `EVENT#{event_id}` / `DRAW#{version: 10-digit padded}#GIVER#{participant_id}` | **Implemented:** one giver ID and one recipient ID per row, with event/version fields. No names, address, or wishlist. Strongly consistent direct read is available for one giver; full version read uses an event-partition query. | Sensitive service-only data. Normal retrieval resolves the event's latest version and only reads the requesting active giver's row. Retain superseded rows under the event-history policy. |
-| Address consent history / Core | `EVENT#{event_id}` / `ADDRESS-CONSENT#{participant_id}#{revision}` | Consent on/off, selected address ID (when on), actor participant/user reference, changed time, event/version context. Do not copy the address itself. Current state is in privacy row; history supports revocation audit. | Keep minimal security evidence for defined retention; avoid indefinite personal data retention. |
+| Address consent history / Core | **Planned; not implemented** | Proposed append-only consent transitions with event/version and actor IDs. Current consent only lives in the Private row. | Define retention and audit access before adding this entity. |
 | Recovery history / Core | `EVENT#{event_id}` / `RECOVERY#{participant_id}` | **Implemented subset:** withdrawn participant ID, development `user_id`, expected prior version, and serialized safe recovery response (scenario, versions, counts, changed/affected/notification-candidate IDs). No recipient names or assignment pairs. The participant key makes repeat withdrawal requests idempotent for the current API. | Retention/deletion policy is not set. A future operation-ID model is needed for multiple recovery operations per participant and audited retries. |
 | Audit log / Core | `EVENT#{event_id}` / `AUDIT#{timestamp}#{audit_id}` | Actor user/participant ID, action, target entity IDs, timestamp, request/correlation ID, outcome, minimal old/new consent flags. Never include phone, address, OTP, raw invite code, wishlist text, or assignment pairs. | Define fixed retention and access review; deletion/anonymization policy must be decided. |
 | Notification record / Core | `EVENT#{event_id}` / `NOTIFICATION#{notification_id}` | Recipient participant ID, template key, event/version, idempotency key, queue state, attempt count, timestamps. No recipient name, address, assignment pair, or sensitive message body. | Delete after delivery/retry and defined audit period; operational payload must be minimal. |
@@ -221,9 +231,10 @@ without keeping unnecessary metadata.
 
 ### Event-specific phone visibility
 
-`phone_visible_to_members` is event scoped, independent for each membership, and
-defaults to false. Only an active target participant can turn it on, and only
-when their phone is verified. The normal roster never includes phone numbers.
+`share_phone` is event scoped, independent for each membership, and defaults to
+false. An active target participant can turn it on. The collected mobile number
+is unverified contact information; the contact response states
+`mobile_verified=false`. The normal roster never includes phone numbers.
 An authorized profile-detail call returns the number only when the caller is an
 active member of the same event and target consent is true. Organizers receive
 no implicit bypass. If an organizer is also an active member, the same explicit
@@ -231,7 +242,7 @@ consent and active-membership checks apply.
 
 ### Event-specific delivery-address consent
 
-`share_delivery_address` is separate from phone visibility and defaults false.
+`share_address` is separate from phone visibility and defaults false.
 When enabled, the participant must select one of their saved addresses. Store
 the address ID in event privacy state, not the address content. The address is
 available only after the latest draw is revealed, to the active giver currently
@@ -335,7 +346,13 @@ membership and audit references where legally allowed.
 
 ## 9. Migration from current in-memory repositories
 
-Events, Participants, Invitations, Draws, Wishlists, Preferences, and Restrictions have DynamoDB adapters; later steps migrate identity/privacy data and implement the remaining user/address entities. New membership writes include a `USER#{sub}` event index for My Events, and event creation writes an organizer-owned index. `backend/scripts/backfill_user_event_indexes.py` supports a read-only preview by default and conditional, idempotent index creation with `--apply`. On 2026-12-20, live verification in `ap-south-1` passed and the backfill preview found zero event rows, zero participant rows, and zero missing indexes. No backfill writes were needed or made. Re-run the preview before applying if legacy data is added later.
+Events, Participants, Invitations, Draws, Wishlists, Preferences, Restrictions,
+Profiles, Saved Addresses, and current event privacy settings have DynamoDB
+adapters. New membership writes include a `USER#{sub}` event index for My Events,
+and event creation writes an organizer-owned index. The conditional backfill
+script supports read-only preview and idempotent index creation. On 2026-12-20,
+live verification in `ap-south-1` passed and the preview found zero event rows,
+zero participant rows, and zero missing indexes. No backfill writes were needed.
 
 Run the migration from `backend/` after authenticating with the AWS CLI and
 confirming the intended account and `ap-south-1` region:

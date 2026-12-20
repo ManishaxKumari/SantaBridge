@@ -42,14 +42,18 @@ async function request(method, path, { body, query, includeIdentityToken = false
   if (query) Object.entries(query).forEach(([k, v]) => v != null && url.searchParams.set(k, v))
   let res
   try {
+    const { cognitoAuth } = await import('./cognito-auth.js')
+    const session = await cognitoAuth.fetchAuthSession()
     const user = await cognitoUserManager.getUser()
-    if (!user?.access_token) throw new ApiError(401, 'unauthenticated', 'Sign in to continue.')
+    const accessToken = session.tokens?.accessToken?.toString() ?? user?.access_token
+    const idToken = session.tokens?.idToken?.toString() ?? user?.id_token
+    if (!accessToken) throw new ApiError(401, 'unauthenticated', 'Sign in to continue.')
     res = await fetch(url, {
       method,
       headers: {
-        Authorization: `Bearer ${user.access_token}`,
+        Authorization: `Bearer ${accessToken}`,
         ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(includeIdentityToken && user.id_token ? { 'X-Cognito-ID-Token': user.id_token } : {}),
+        ...(includeIdentityToken && idToken ? { 'X-Cognito-ID-Token': idToken } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
     })
