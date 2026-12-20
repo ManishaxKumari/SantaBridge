@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { useAuth } from 'react-oidc-context'
 import { ErrorNote, PageHead, Panel } from '../app/ui.jsx'
 
@@ -12,7 +13,7 @@ export default function Profile() {
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    if (auth.isAuthenticated) navigate(safeNext, { replace: true })
+    if (auth.isAuthenticated) navigate(safeNext, { replace: true, viewTransition: true })
   }, [auth.isAuthenticated, navigate, safeNext])
 
   const signIn = async () => {
@@ -28,16 +29,16 @@ export default function Profile() {
   return (
     <div className="narrow">
       <PageHead eyebrow="Welcome back" title="Sign in">
-        <p>Sign in with your email address and password. Create an account or reset your password on Amazon Cognito.</p>
+        <p>Sign in to return to your exchanges, wishlists, and private match.</p>
       </PageHead>
       <Panel className="stack">
         <ErrorNote error={error ?? (auth.error ? { message: 'Cognito could not complete sign-in. Check the callback settings and try again.' } : null)} />
         {auth.isLoading ? <p>Checking your sign-in...</p> : (
           <button className="btn btn-primary" onClick={signIn} disabled={auth.isLoading}>
-            Continue to secure sign in
+            Continue to sign in
           </button>
         )}
-        <p className="small muted">Cognito handles account registration, email verification, password sign-in, and password recovery. Your password stays on Cognito.</p>
+        <p className="small muted">Your sign-in details stay protected. Need an account or a password reset? You can do that from the sign-in page.</p>
       </Panel>
       <p><Link to="/">Back home</Link></p>
     </div>

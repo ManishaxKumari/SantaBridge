@@ -4,11 +4,11 @@ import { ErrorNote, Notice, Panel } from '../ui.jsx'
 
 const DRAW_ERRORS = {
   matching_failed: {
-    title: 'No fair draw exists with these rules',
-    body: 'Someone has ruled out too many people, or the restrictions form a dead end. Ask a few people to relax their “please don’t” choices, then try again.',
+    title: 'We couldn’t find a way to make every match fit',
+    body: 'Ask a few people to reconsider their restrictions, then try again.',
   },
-  insufficient_participants: { title: 'Not enough people yet', body: 'You need at least two people, and three or more makes it a surprise.' },
-  draw_conflict: { title: 'The event changed', body: 'Someone joined or the draw moved on in the meantime. Refreshed: try again.' },
+  insufficient_participants: { title: 'Invite one more person', body: 'At least two people are needed to make an exchange.' },
+  draw_conflict: { title: 'This exchange has changed', body: 'Refresh the page and try again.' },
 }
 
 export default function Organizer({ event, activeCount, onChange }) {
@@ -37,8 +37,7 @@ export default function Organizer({ event, activeCount, onChange }) {
       {event.status === 'open' && (
         <>
           <p className="muted">
-            {activeCount} {activeCount === 1 ? 'person has' : 'people have'} joined. Drawing locks the exchange: no new
-            joiners, wishlists or preferences.
+      {activeCount} {activeCount === 1 ? 'person has' : 'people have'} joined. Once names are drawn, the guest list and wishlists are set for this exchange.
           </p>
           {!confirming ? (
             <button className="btn btn-primary" onClick={() => setConfirming(true)} disabled={activeCount < 2}>
@@ -46,7 +45,7 @@ export default function Organizer({ event, activeCount, onChange }) {
             </button>
           ) : (
             <div className="confirm">
-              <p>Draw names for {activeCount} people now?</p>
+              <p>Ready to draw names for {activeCount} people?</p>
               <div className="btn-row">
                 <button className="btn btn-primary" disabled={busy} onClick={() => run(() => api.draw(event.event_id, event.draw_version))}>
                   {busy ? 'Drawing…' : 'Yes, draw'}
@@ -64,8 +63,7 @@ export default function Organizer({ event, activeCount, onChange }) {
       {event.status === 'drawn' && (
         <>
           <p className="muted">
-            Names are drawn and sealed. Not even you can see the pairs. Reveal when you want everyone to find out who
-            they’re gifting.
+          Your matches are ready. Reveal when you’re ready for everyone to see their own match.
           </p>
           <button className="btn btn-gold" disabled={busy} onClick={() => run(() => api.reveal(event.event_id, event.draw_version))}>
             {busy ? 'Revealing…' : 'Reveal to everyone'}
@@ -75,20 +73,17 @@ export default function Organizer({ event, activeCount, onChange }) {
 
       {event.status === 'revealed' && (
         <p className="muted">
-          Revealed. Everyone can now open their own assignment. If someone drops out, only the people affected get a
-          new one.
+          Everyone can now see their own match. If someone needs to leave, we’ll update the exchange while keeping as many existing matches as we can.
         </p>
       )}
 
       {known ? (
         <Notice tone="error" title={known.title}>
           {known.body}
-          <span className="small muted block">Server: {error.message}</span>
         </Notice>
       ) : (
         <ErrorNote error={error} />
       )}
-      <p className="small muted">Draw version {event.draw_version || '—'}</p>
     </Panel>
   )
 }

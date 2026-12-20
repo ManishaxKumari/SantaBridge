@@ -66,7 +66,7 @@ describe('organizer joining their own event', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: /take part too/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /join the exchange/i }))
 
     expect(await screen.findByText('Winter exchange')).toBeTruthy()
     expect(await screen.findByRole('button', { name: /join the exchange/i })).toBeTruthy()

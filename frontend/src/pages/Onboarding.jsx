@@ -20,7 +20,7 @@ export default function Onboarding() {
       setProfile(item)
       setName((current) => current || item.full_name || '')
       setPhone(item.mobile_number || '')
-      if (!item.onboarding_required) navigate(next, { replace: true })
+      if (!item.onboarding_required) navigate(next, { replace: true, viewTransition: true })
     }).catch((err) => live && setError(err))
     return () => { live = false }
   }, [navigate, next])
@@ -32,16 +32,16 @@ export default function Onboarding() {
     try {
       const mobile = phone.trim().replace(/[\s()-]/g, '')
       await api.saveMyProfile({ full_name: name.trim(), mobile_number: mobile })
-      navigate(next, { replace: true })
+      navigate(next, { replace: true, viewTransition: true })
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
 
   if (!profile && !error) return <div className="center-pad"><Spinner label="Loading your profile" /></div>
   return (
     <main className="onboarding-wrap">
-      <div className="onboarding-art"><span className="onboarding-star">✦</span><p className="kicker">A note before the magic</p><h1>Make it yours.</h1><p>Tell your circle how to reach you, and let your Secret Santa know where a little joy can find you.</p><div className="onboard-step"><span>01</span><span>Profile</span><i /><span>02</span><span>Addresses, if you like</span></div></div>
+      <div className="onboarding-art"><span className="onboarding-star">✦</span><p className="kicker">Make yourself at home</p><h1>Let’s get to know you.</h1><p>Add your name and phone number so your circle can recognize you. You can choose what to share in each exchange.</p><div className="onboard-step"><span>01</span><span>Your profile</span><i /><span>02</span><span>Saved places, if you like</span></div></div>
       <form className="onboarding-card" onSubmit={save}>
-        <p className="auth-eyebrow">Your SantaBridge profile</p><h2>Welcome to your circle.</h2><p className="muted">Your email is verified by Cognito. Add your name and phone to complete setup. Phone numbers are not verified.</p>
+        <p className="auth-eyebrow">Your SantaBridge profile</p><h2>Welcome to your circle.</h2><p className="muted">Add your name and phone number to finish setting up your profile. Your phone number is not verified, and sharing it is always your choice.</p>
         <label className="auth-field"><span>Full name</span><input autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} required minLength={1} maxLength={120} placeholder="Your full name" /></label>
         <label className="auth-field"><span>Mobile number with country code</span><input autoComplete="tel" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required pattern="\+[1-9][0-9]{7,14}" placeholder="+91 98765 43210" /><small>For now this is unverified contact information. You choose separately for each event whether members may see it.</small></label>
         <label className="auth-field"><span>Verified email</span><input value={profile?.email ?? ''} readOnly disabled /></label>

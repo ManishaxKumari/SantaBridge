@@ -17,7 +17,7 @@ function ShareButton({ link, eventName }) {
       type="button"
       className="btn btn-ghost btn-sm"
       onClick={() =>
-        navigator.share({ title: eventName, text: `Join “${eventName}” on Secret Santa, Sorted`, url: link }).catch(() => {})
+        navigator.share({ title: eventName, text: `Join “${eventName}” on SantaBridge`, url: link }).catch(() => {})
       }
     >
       Share
@@ -62,7 +62,7 @@ function InviteItem({ invitation, event, onRefresh, onInfo }) {
             <code className="invite-link">{link}</code>
             <CopyButton text={link} label="Copy link" />
           </div>
-          <p className="small muted">Copy it now. The code is only returned once and is not saved in your browser.</p>
+          <p className="small muted">Copy or share this invitation now so your friends can join.</p>
         </>
       ) : (
         <p className="small muted">
@@ -144,7 +144,7 @@ export default function Invitations({ event }) {
         expires_at: invitation.expires_at,
         status: 'active',
       }, ...(current ?? [])])
-      setInfo('New invitation created. Copy or share its link now; the secret code will not be shown again after reload.')
+      setInfo('Your new invitation is ready. Copy or share its link with your friends.')
       await refresh()
     } catch (err) {
       setError(err)
@@ -154,7 +154,7 @@ export default function Invitations({ event }) {
   }
 
   return (
-    <Panel kicker="Bring your people" title="Invite links" className="panel-invite">
+    <Panel kicker="Bring your people together" title="Invitation links" className="panel-invite">
       <div className="stack">
         {info && <Notice>{info}</Notice>}
         {loading && <p className="small muted">Loading invitations…</p>}

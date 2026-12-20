@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { TransitionLink as Link } from '../TransitionLink.jsx'
 import { api } from '../api.js'
 import { ErrorNote, Notice, Panel, Spinner } from '../ui.jsx'
 

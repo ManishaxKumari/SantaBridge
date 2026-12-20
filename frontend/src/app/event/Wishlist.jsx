@@ -71,7 +71,7 @@ export default function Wishlist({ event, userId }) {
 
   return (
     <Panel
-      kicker="Only your Santa will see this"
+      kicker="A little thought goes a long way"
       title="Your wishlist"
       action={!closed && <span className="muted small">Closes {relative(event.wishlist_deadline)}</span>}
     >
@@ -101,7 +101,7 @@ export default function Wishlist({ event, userId }) {
       )}
       {items && !closed && (
         <form onSubmit={save} noValidate>
-          {items.length === 0 && <p className="muted">Nothing here yet. A few ideas help your Santa a lot.</p>}
+          {items.length === 0 && <p className="muted">Nothing here yet. Add a few ideas to help your Secret Santa choose.</p>}
           <ul className="wish-list">
             <AnimatePresence initial={false}>
               {items.map((i, n) => {
@@ -166,7 +166,7 @@ export default function Wishlist({ event, userId }) {
           <ErrorNote error={error} />
           <div className="btn-row">
             <button type="button" className="btn btn-ghost" onClick={() => setItems((l) => [...l, blank()])} disabled={items.length >= 50}>
-              + Add a wish
+              + Add another idea
             </button>
             <button className="btn btn-primary" type="submit" disabled={busy}>
               {busy ? 'Saving…' : flash ? 'Saved ✓' : 'Save wishlist'}

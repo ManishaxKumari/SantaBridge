@@ -3,10 +3,10 @@ import { api } from '../api.js'
 import { ErrorNote, Notice, Panel } from '../ui.jsx'
 
 const CONSEQUENCE = {
-  open: 'You’ll be removed from the exchange. Names haven’t been drawn, so nobody is affected.',
-  drawn: 'Names have been drawn but not revealed, so they’ll be quietly redrawn for everyone else.',
+  open: 'You’ll leave the exchange. No matches have been made yet, so nobody else is affected.',
+  drawn: 'Your match hasn’t been revealed. We’ll make new matches for the people staying in the exchange.',
   revealed:
-    'Assignments are already revealed. Only the people directly affected get a new person, and everyone else keeps theirs. What’s been revealed can’t be un-revealed.',
+    'Matches have already been revealed. We’ll update the matches that need to change and keep the others where possible. What people have already seen can’t be taken back.',
 }
 
 export default function Withdraw({ event, userId, onDone }) {
@@ -31,19 +31,19 @@ export default function Withdraw({ event, userId, onDone }) {
   }
 
   return (
-    <Panel kicker="Plans changed?" title="Can’t make it">
+    <Panel kicker="Plans changed?" title="Need to leave this exchange?">
       {!confirming ? (
         <button className="btn btn-danger-ghost" onClick={() => setConfirming(true)}>
-          Drop out of this exchange
+          Leave the exchange
         </button>
       ) : (
         <div className="confirm">
-          <Notice tone="error" title="Are you sure?">
+          <Notice tone="error" title="Leave this exchange?">
             {CONSEQUENCE[event.status] ?? CONSEQUENCE.open} This can’t be undone.
           </Notice>
           <div className="btn-row">
             <button className="btn btn-danger" disabled={busy} onClick={withdraw}>
-              {busy ? 'Dropping out…' : 'Yes, drop out'}
+              {busy ? 'Leaving…' : 'Yes, leave'}
             </button>
             <button className="btn btn-ghost" onClick={() => setConfirming(false)} disabled={busy}>
               Stay in

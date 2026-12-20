@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import gsap from 'gsap'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { scroll, scrollToChapter, CHAPTER_COUNT } from '../scroll.js'
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
@@ -121,7 +122,7 @@ function Nav() {
   return (
     <header className="nav">
       <a className="brand" href="#" onClick={(e) => (e.preventDefault(), scrollToChapter(0))}>
-        Secret Santa, <em>Sorted</em>
+        SantaBridge
         <sup>✶</sup>
       </a>
       <nav className="nav-links" aria-label="Story">
@@ -137,11 +138,35 @@ function Nav() {
         <Link className="nav-signin nav-signup" to="/signup">
           Create account
         </Link>
-        <button className="pill pill-small" onClick={() => navigate('/create')}>
+        <button className="pill pill-small" onClick={() => navigate('/create', { viewTransition: true })}>
           Create event
         </button>
       </div>
     </header>
+  )
+}
+
+function BridgeAnimation({ active }) {
+  const reducedMotion = useReducedMotion()
+  return (
+    <svg className="bridge-animation" viewBox="0 0 360 128" aria-hidden="true">
+      <defs>
+        <linearGradient id="bridge-gold" x1="0" x2="1">
+          <stop offset="0" stopColor="#b8894b" />
+          <stop offset="0.5" stopColor="#fff0c9" />
+          <stop offset="1" stopColor="#b8894b" />
+        </linearGradient>
+      </defs>
+      <motion.path d="M 14 106 C 100 34 260 34 346 106" fill="none" stroke="url(#bridge-gold)" strokeWidth="3" strokeLinecap="round" initial={{ pathLength: 0, opacity: 0.45 }} animate={{ pathLength: active ? 1 : 0, opacity: active ? 1 : 0.45 }} transition={{ pathLength: { duration: 1.8, ease: [0.22, 1, 0.36, 1] }, opacity: { duration: 0.6 } }} />
+      <motion.path d="M 22 107 C 108 42 252 42 338 107 M 40 95 L 40 107 M 76 71 L 76 86 M 112 56 L 112 72 M 148 48 L 148 63 M 184 46 L 184 61 M 220 48 L 220 63 M 256 56 L 256 72 M 292 71 L 292 86 M 328 95 L 328 107" fill="none" stroke="rgba(216,180,119,.52)" strokeWidth="1.2" strokeLinecap="round" initial={{ pathLength: 0, opacity: 0 }} animate={{ pathLength: active ? 1 : 0, opacity: active ? 0.8 : 0 }} transition={{ pathLength: { duration: 2, delay: 0.15, ease: 'easeOut' }, opacity: { duration: 0.5 } }} />
+      <motion.g initial={{ opacity: 0, x: 22, y: 0 }} animate={active ? { opacity: 1, x: reducedMotion ? 166 : [22, 95, 166, 238, 310], y: reducedMotion ? -60 : [0, -46, -60, -46, 0] } : { opacity: 0, x: 22, y: 0 }} transition={active && !reducedMotion ? { opacity: { duration: 0.35 }, x: { duration: 3.8, ease: 'easeInOut', repeat: Infinity, repeatDelay: 1 }, y: { duration: 3.8, ease: 'easeInOut', repeat: Infinity, repeatDelay: 1 } } : { duration: 0.2 }}>
+        <path d="M -12 0 C -9 -8 -2 -8 3 -3 L 9 -3 L 12 1 L 7 5 L -6 5 Z M -12 6 Q -2 11 10 6" fill="#f6e4c0" stroke="#d8b477" strokeWidth="1.2" />
+        <path d="M 15 -1 C 18 -9 24 -10 28 -6 L 31 -2 L 28 1 L 21 0 L 17 3 Z M 25 -7 L 25 -13 L 28 -10 L 31 -14 L 30 -7" fill="none" stroke="#f6e4c0" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M 34 -1 C 37 -8 42 -9 46 -6 L 49 -2 L 46 1 L 40 0 L 36 3 Z M 43 -7 L 43 -12 L 46 -9 L 49 -13 L 48 -7" fill="none" stroke="#f6e4c0" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="-2" cy="-8" r="2.3" fill="#d8b477" />
+        <path d="M -18 5 Q -11 9 -5 7" fill="none" stroke="#f6e4c0" strokeWidth="1.2" strokeLinecap="round" />
+      </motion.g>
+    </svg>
   )
 }
 
@@ -225,14 +250,17 @@ export default function Overlay({ ready }) {
       {/* 00 — Hero */}
       <section className="chapter hero" ref={set(0)} aria-label="Merry Christmas">
         <div className="hero-left">
-          <Reveal as="p" className="hero-copy" text="Make every gift a little more magical." active={on(0)} delay={1.4} />
+          <Reveal as="p" className="hero-copy" text="Bring your favourite people together." active={on(0)} delay={1.4} />
+          <motion.p className="hero-tagline" initial={{ opacity: 0 }} animate={{ opacity: ready ? 1 : 0 }} transition={{ delay: 2.1, duration: 1 }}>
+            Sharing happiness this Christmas Eve.
+          </motion.p>
           <motion.p
             className="hero-meta"
             initial={{ opacity: 0 }}
             animate={{ opacity: ready ? 1 : 0 }}
             transition={{ delay: 2, duration: 1.2 }}
           >
-            Private wishlists · Fair draws · Graceful dropouts
+            Thoughtful gifting · Effortless planning
           </motion.p>
         </div>
         <motion.div
@@ -250,8 +278,8 @@ export default function Overlay({ ready }) {
         <Eyebrow i={1} />
         <Reveal className="display" text="The magic begins" active={on(1)} />
         <p className="body">
-          Friends in different cities, one private exchange. Set the budget and the dates, share an invite link, and
-          let the snow settle.
+          A little thought goes a long way. Bring friends together, set a budget, and make space for a more meaningful
+          exchange.
         </p>
       </section>
 
@@ -260,8 +288,7 @@ export default function Overlay({ ready }) {
         <Eyebrow i={2} />
         <Reveal className="display" text="A world of surprises" active={on(2)} />
         <p className="body">
-          Inside every exchange lives a tiny world: wishlists only your Santa can read, quiet preferences, and gifts
-          nobody sees coming.
+          Some surprises are worth keeping. Share gift ideas and preferences, then let the best part unfold in its own time.
         </p>
       </section>
 
@@ -274,21 +301,21 @@ export default function Overlay({ ready }) {
             <span className="step-n">01</span>
             <div>
               <h3>Create the event</h3>
-              <p>Name it, set a budget and deadline, invite with one link.</p>
+              <p>Choose a budget and dates, then invite your favourite people.</p>
             </div>
           </li>
           <li>
             <span className="step-n">02</span>
             <div>
               <h3>Write a wishlist</h3>
-              <p>Sizes, wishes, gift ideas. Visible only to whoever draws you.</p>
+              <p>Save a few ideas and browse for something they’ll love.</p>
             </div>
           </li>
           <li>
             <span className="step-n">03</span>
             <div>
               <h3>Shape the draw</h3>
-              <p>Who you’d love to hear from, and who is off-limits, both ways.</p>
+              <p>Share your preferences and let everyone feel comfortable joining in.</p>
             </div>
           </li>
         </ol>
@@ -297,17 +324,18 @@ export default function Overlay({ ready }) {
       {/* IV — The perfect match */}
       <section className="chapter ch-left ch-4" ref={set(4)}>
         <Eyebrow i={4} />
-        <Reveal className="display display-line" text="The perfect match" active={on(4)} />
+        <Reveal className="display chapter-headline" text="A little magic. A perfect match." active={on(4)} />
         <p className="body">
-          Everyone gives once and receives once. Off-limits pairs are never drawn. A weighted bipartite matching
-          honours as many preferences as the rules allow, and says so plainly when a draw is impossible.
+          Everyone has someone to surprise, and someone to be surprised by. We take care of the little details, respect
+          your preferences, and make sure no one is left out.
         </p>
+        <p className="chapter-note">All you have to do is enjoy the surprise.</p>
         <ul className="legend">
           <li>
-            <i className="lg-gold" /> Secret assignment
+            <i className="lg-gold" /> Thoughtful matches
           </li>
           <li>
-            <i className="lg-red" /> Off-limits: Rahul cannot gift priya
+            <i className="lg-red" /> Respected boundaries
           </li>
         </ul>
       </section>
@@ -315,19 +343,20 @@ export default function Overlay({ ready }) {
       {/* V — When plans change */}
       <section className="chapter ch-right ch-5" ref={set(5)}>
         <Eyebrow i={5} />
-        <Reveal className="display display-line" text="When plans change" active={on(5)} />
+        <Reveal className="display chapter-headline" text="Plans change. The magic doesn't." active={on(5)} />
         <p className="body">
-          Kabir can’t make it. Instead of redrawing everyone, only the links that must move are re-routed. Rahul now
-          gifts Dev, and nobody else’s secret changes.
+          Life happens, even during the holidays. If someone has to step away, SantaBridge thoughtfully rearranges the
+          exchange.
         </p>
+        <p className="chapter-note">Less disruption. More celebration.</p>
         <div className="stat-row">
           <div>
-            <strong>6 / 7</strong>
-            <span>assignments preserved</span>
+            <strong>Preserve.</strong>
+          <span>Keep the surprises already planned, where possible</span>
           </div>
           <div>
-            <strong>1</strong>
-            <span>person privately notified</span>
+            <strong>Protect.</strong>
+            <span>Keep your match personal and private</span>
           </div>
         </div>
       </section>
@@ -336,7 +365,7 @@ export default function Overlay({ ready }) {
       <section className="chapter ch-center ch-6" ref={set(6)} id="start">
         <Eyebrow i={6} />
         <Reveal className="display display-xl" text="You’re invited" active={on(6)} />
-        <p className="body center">Start a new exchange in a minute, or join your friends with their invite code.</p>
+        <p className="body center">Start an exchange or join one your friends have shared with you.</p>
         <div className="cta-row">
           <Link className="pill" to="/create">
             Create an event
@@ -350,7 +379,12 @@ export default function Overlay({ ready }) {
       {/* VII — The grand reveal */}
       <section className="chapter ch-finale ch-7" ref={set(7)}>
         <Eyebrow i={7} />
-        <Reveal className="display display-xxl" text="Secret Santa, Sorted." active={on(7)} />
+        <p className="finale-brand">SANTABRIDGE</p>
+        <Reveal className="display finale-headline" text="We handle the little things. You make the memories." active={on(7)} />
+        <BridgeAnimation active={on(7)} />
+        <motion.p className="brand-tagline" initial={{ opacity: 0, y: 10 }} animate={on(7) ? { opacity: 1, y: 0 } : { opacity: 0, y: 10 }} transition={{ duration: 0.8, delay: 0.6 }}>
+          Sharing happiness this Christmas Eve.
+        </motion.p>
         <div className="finale-bottom">
           <Link className="pill pill-gold" to="/create">
             Start your exchange

@@ -1,4 +1,4 @@
-# Secret Santa, Sorted: frontend
+# SantaBridge frontend
 
 Two parts:
 

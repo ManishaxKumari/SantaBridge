@@ -20,9 +20,9 @@ describe('Cognito hosted authentication entry', () => {
   it('starts the hosted email-password sign-in and exposes hosted registration and recovery', () => {
     render(<MemoryRouter><Profile /></MemoryRouter>)
 
-    expect(screen.getByText(/email address and password/i)).toBeTruthy()
-    expect(screen.getByText(/create an account or reset your password/i)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /continue to secure sign in/i }))
+    expect(screen.getByText(/return to your exchanges/i)).toBeTruthy()
+    expect(screen.getByText(/sign-in details stay protected/i)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /continue to sign in/i }))
 
     expect(auth.signinRedirect).toHaveBeenCalledTimes(1)
     expect(sessionStorage.getItem('santabridge.login-next')).toBe('/events')

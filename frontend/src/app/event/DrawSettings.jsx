@@ -62,8 +62,8 @@ export default function DrawSettings({ event, userId, me, roster }) {
 
   if (!open)
     return (
-      <Panel kicker="Private" title="Draw preferences">
-        <p className="muted">Locked: names have been drawn. Your preferences were used privately and nobody else can see them.</p>
+      <Panel kicker="Your choices" title="Draw preferences">
+        <p className="muted">Your choices are private. They were considered when the matches were made.</p>
       </Panel>
     )
 
@@ -99,7 +99,7 @@ export default function DrawSettings({ event, userId, me, roster }) {
   const blocked = ready ? new Set([...noTo]).size : 0
 
   return (
-    <Panel kicker="Private: never shown to anyone" title="Shape your draw">
+    <Panel kicker="Only you can see these choices" title="Make it feel personal">
       {loadError && <ErrorNote error={loadError} onRetry={load} />}
       {!ready && !loadError && <Spinner />}
       {ready && others.length === 0 && <p className="muted">Once friends join, you can choose who you’d love to hear from.</p>}
@@ -107,20 +107,20 @@ export default function DrawSettings({ event, userId, me, roster }) {
         <div className="stack">
           <ChipGroup
             tone="love"
-            legend="I’d love a gift from…"
-            hint="A wish, not a guarantee. The draw honours as many of these as it can."
+            legend="I’d love to receive a gift from…"
+            hint="A preference, not a promise. We’ll consider it when making the matches."
             people={others}
             selected={prefs}
             onToggle={(id) => toggle(setPrefs, id, setNoFrom)}
           />
           <ChipGroup
             tone="no"
-            legend="Please don’t draw me a gift from…"
+            legend="I’d prefer not to receive a gift from…"
             people={others}
             selected={noFrom}
             onToggle={(id) => toggle(setNoFrom, id, setPrefs)}
           />
-          <ChipGroup tone="no" legend="Please don’t make me gift…" people={others} selected={noTo} onToggle={(id) => toggle(setNoTo, id)} />
+          <ChipGroup tone="no" legend="I’d prefer not to give a gift to…" people={others} selected={noTo} onToggle={(id) => toggle(setNoTo, id)} />
           {blocked > 0 && blocked >= others.length && (
             <p className="field-error">You’ve ruled out everyone you could gift. The draw will be impossible.</p>
           )}

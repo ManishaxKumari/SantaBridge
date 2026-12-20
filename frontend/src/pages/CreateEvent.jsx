@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
 import { ErrorNote, Field, PageHead, Panel } from '../app/ui.jsx'
@@ -67,15 +68,15 @@ export default function CreateEvent() {
       setBusy(false)
       return
     }
-    navigate(`/events/${event.event_id}?welcome=1`)
+    navigate(`/events/${event.event_id}?welcome=1`, { viewTransition: true })
   }
 
   if (!me) return <div className="narrow"><PageHead eyebrow="New exchange" title="Sign in first" /><Panel><p>Sign in with your email before creating an event.</p><Link className="btn btn-primary" to={`/login?next=${encodeURIComponent('/create')}`}>Continue to sign in</Link></Panel></div>
 
   return (
     <div className="narrow">
-      <PageHead eyebrow="New exchange" title="Create an event">
-        <p>Set the budget and dates. After creation, you can generate an invite link when you’re ready to share it.</p>
+      <PageHead eyebrow="A Christmas exchange" title="Bring your people together">
+        <p>Choose a budget and dates. You can invite your friends when you’re ready.</p>
       </PageHead>
       <Panel>
         <form className="stack" onSubmit={submit} noValidate>

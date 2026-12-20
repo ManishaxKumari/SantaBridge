@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { TransitionLink as Link, TransitionNavLink as NavLink } from './TransitionLink.jsx'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from './api.js'
 import { activeProfile, useIdentity } from './identity.js'
@@ -86,7 +87,7 @@ export default function AppShell() {
         if (!current) return
         setApiIdentity({ ok: result.sub === expectedSub })
         if (profile.onboarding_required && location.pathname !== '/onboarding') {
-          navigate('/onboarding', { replace: true, state: { next: location.pathname, name: identity.auth.user?.profile?.name ?? '' } })
+          navigate('/onboarding', { replace: true, viewTransition: true, state: { next: location.pathname, name: identity.auth.user?.profile?.name ?? '' } })
         }
       })
       .catch(() => current && setApiIdentity({ ok: false }))
@@ -100,7 +101,7 @@ export default function AppShell() {
       <div className="app-bg" aria-hidden="true" />
       <header className="app-nav">
         <Link to="/" className="brand">
-          Secret Santa, <em>Sorted</em>
+          SantaBridge
           <sup>✶</sup>
         </Link>
         <nav className="app-links" aria-label="App">
@@ -116,10 +117,10 @@ export default function AppShell() {
         <Outlet />
       </main>
       <footer className="app-foot">
-        {!identity.auth.isAuthenticated ? 'Sign in with Amazon Cognito to use protected features.' :
-          apiIdentity?.ok ? 'Cognito sign-in and FastAPI access-token verification are active.' :
-            apiIdentity ? 'Cognito sign-in succeeded, but the backend could not verify this session.' :
-              'Checking the signed-in session with FastAPI…'}
+        {!identity.auth.isAuthenticated ? 'Sign in to manage your exchanges.' :
+          apiIdentity?.ok ? 'Your account is ready.' :
+            apiIdentity ? 'We couldn’t connect to your account. Refresh the page or sign in again.' :
+              'Checking your account…'}
       </footer>
     </div>
   )

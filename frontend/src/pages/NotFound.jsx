@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { PageHead } from '../app/ui.jsx'
 
 export default function NotFound() {

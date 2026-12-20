@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { activeProfile, heldCode, rememberInvitation, useIdentity } from '../app/identity.js'
 import { invitePath } from '../app/invite.js'
@@ -52,7 +53,7 @@ function OrganizerJoin({ event, joinError }) {
         rememberInvitation(invitation)
         code = invitation.code
       }
-      navigate(invitePath(code))
+      navigate(invitePath(code), { viewTransition: true })
     } catch (err) {
       setError(err)
       setBusy(false)
@@ -67,7 +68,7 @@ function OrganizerJoin({ event, joinError }) {
         {canJoin && (
           <div className="btn-row">
             <button className="btn btn-primary" onClick={join} disabled={busy}>
-              {busy ? 'One moment…' : 'Take part too'}
+              {busy ? 'One moment…' : 'Join the exchange'}
             </button>
           </div>
         )}
@@ -116,7 +117,7 @@ function Roster({ roster, meId, eventId }) {
               {p.display_name.slice(0, 1).toUpperCase()}
             </span>
             <s>{p.display_name}</s>
-            <span className="tag tag-muted">dropped out</span>
+            <span className="tag tag-muted">left the exchange</span>
           </li>
         ))}
       </ul>
@@ -127,17 +128,16 @@ function Roster({ roster, meId, eventId }) {
 function RecoverySummary({ result }) {
   if (!result) return null
   if (!result.scenario)
-    return <Notice tone="success" title="You’ve dropped out">Nobody else was affected: names hadn’t been drawn yet.</Notice>
+    return <Notice tone="success" title="You’ve left the exchange">No matches had been made yet, so nobody else was affected.</Notice>
   return (
-    <Notice tone="success" title="You’ve dropped out, and the draw was repaired">
+    <Notice tone="success" title="The exchange has been updated">
       {result.scenario === 'already_revealed' ? (
         <>
-          {result.preserved_assignment_count} of {result.active_participant_count} assignments stayed exactly the same.{' '}
-          {result.notification_recipient_ids.length} {result.notification_recipient_ids.length === 1 ? 'person was' : 'people were'} privately
-          given someone new.
+          {result.preserved_assignment_count} of {result.active_participant_count} matches stayed the same.{' '}
+          {result.notification_recipient_ids.length} {result.notification_recipient_ids.length === 1 ? 'person has' : 'people have'} a new match.
         </>
       ) : (
-        <>Names hadn’t been revealed yet, so they were quietly redrawn for the {result.active_participant_count} people left.</>
+        <>New matches were made for the {result.active_participant_count} people staying in the exchange.</>
       )}
     </Notice>
   )
@@ -210,12 +210,12 @@ export default function EventDashboard() {
   if (hasLeft(membership))
     return (
       <div className="narrow">
-        <PageHead eyebrow="Secret Santa" title={membership.name} />
+        <PageHead eyebrow="Your exchange" title={membership.name} />
         {recovery ? (
           <RecoverySummary result={recovery} />
         ) : (
           <Panel>
-            <p className="muted">You dropped out of this exchange.</p>
+            <p className="muted">You’ve left this exchange.</p>
           </Panel>
         )}
         <p>
@@ -270,14 +270,14 @@ export default function EventDashboard() {
       {params.get('welcome') && (
         <Notice
           tone="gold"
-          title="Your exchange is ready ✶"
+          title="Your exchange is ready"
           action={
             <button className="btn btn-ghost btn-sm" onClick={() => setParams({})}>
               Got it
             </button>
           }
         >
-          Share the invite link below. Everyone adds a wishlist and their preferences, then you draw names.
+          Share the invitation below. Your friends can add gift ideas and preferences before you draw names.
         </Notice>
       )}
       {error && <ErrorNote error={error} onRetry={refresh} />}
@@ -299,7 +299,7 @@ export default function EventDashboard() {
           )}
           {meP && !isActive && !recovery && (
             <Panel>
-              <p className="muted">You dropped out of this exchange, but you’re still its organizer.</p>
+              <p className="muted">You’ve left the exchange, but you’re still its organizer.</p>
             </Panel>
           )}
         </div>

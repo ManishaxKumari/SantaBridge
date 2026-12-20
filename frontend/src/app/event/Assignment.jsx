@@ -11,7 +11,7 @@ function TheirWishlist({ wishlist, event }) {
     <div className="their-wishes">
       <p className="kicker kicker-sm">{name}’s wishlist</p>
       {wishlist.items.length === 0 ? (
-        <p className="muted small">{name} hasn’t added any wishes. Time to improvise.</p>
+        <p className="muted small">{name} hasn’t added gift ideas. Choose something thoughtful and make it a surprise.</p>
       ) : (
         <ul>
           {wishlist.items.map((item) => (
@@ -102,7 +102,7 @@ export default function Assignment({ event, userId }) {
       <Panel kicker="Your secret" title="Who you’re gifting" className="panel-assignment">
         <div className="assignment-wait">
           <span className="wait-orb" aria-hidden="true" />
-          <p>Once the organizer draws names, your person will appear here, for your eyes only.</p>
+          <p>Your match will be waiting here after the exchange is revealed.</p>
         </div>
       </Panel>
     )
@@ -112,7 +112,7 @@ export default function Assignment({ event, userId }) {
       <Panel kicker="Your secret" title="Who you’re gifting" className="panel-assignment">
         <div className="assignment-wait">
           <span className="wait-orb is-sealed" aria-hidden="true" />
-          <p>Names are drawn and sealed. Waiting for the organizer to reveal.</p>
+          <p>Your match is ready. It will appear here when the organizer reveals the exchange.</p>
         </div>
       </Panel>
     )
@@ -125,14 +125,14 @@ export default function Assignment({ event, userId }) {
         </Notice>
       )}
       {change === 'kept' && (
-        <Notice title="Someone dropped out">Your assignment didn’t change. Carry on, Santa.</Notice>
+        <Notice title="The exchange has been updated">Your match stayed the same.</Notice>
       )}
       <div className="assignment-stage">
         <AnimatePresence mode="wait">
           {!open ? (
             <motion.div key="box" className="assignment-box" exit={{ opacity: 0 }} transition={{ duration: 0.4, delay: 0.6 }}>
               <GiftBox open={busy} busy={busy} onOpen={fetchIt} />
-              <p className="muted small">{busy ? 'Unwrapping…' : 'Tap the gift to unwrap. Make sure nobody’s looking.'}</p>
+              <p className="muted small">{busy ? 'Opening your match…' : 'Open your gift when you’re ready. Your match is private.'}</p>
             </motion.div>
           ) : (
             <motion.div
@@ -144,8 +144,7 @@ export default function Assignment({ event, userId }) {
             >
               <p className="recipient-name">{assignment.recipient.display_name}</p>
               <p className="muted">
-                Budget around <strong>{money(event.budget.amount, event.budget.currency)}</strong>. Keep it secret, keep it
-                kind.
+                Gift budget: <strong>{money(event.budget.amount, event.budget.currency)}</strong>.
               </p>
               {wishlist?.recipient_participant_id === assignment.recipient.participant_id && (
                 <TheirWishlist wishlist={wishlist} event={event} />

@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { cognitoAuth, safeAuthMessage, signInWithPassword } from '../app/cognito-auth.js'
 import { cognitoUserManager } from '../app/cognito.js'
@@ -43,7 +44,7 @@ export default function AuthPage({ mode = 'login' }) {
         await cognitoAuth.signUp({ username: email.trim().toLowerCase(), password, options: { userAttributes: { email: email.trim().toLowerCase(), name: name.trim() } } })
         sessionStorage.setItem('santabridge.pending-email', email.trim().toLowerCase())
         sessionStorage.setItem('santabridge.pending-name', name.trim())
-        navigate('/verify-email', { state: { email: email.trim().toLowerCase(), name: name.trim(), next: safeNext } })
+        navigate('/verify-email', { viewTransition: true, state: { email: email.trim().toLowerCase(), name: name.trim(), next: safeNext } })
       })
     }
     if (mode === 'verify') {
@@ -52,7 +53,7 @@ export default function AuthPage({ mode = 'login' }) {
         await cognitoAuth.confirmSignUp({ username, confirmationCode: code.trim() })
         sessionStorage.removeItem('santabridge.pending-email')
         sessionStorage.removeItem('santabridge.pending-name')
-        navigate(`/login${safeNext !== '/events' ? `?next=${encodeURIComponent(safeNext)}` : ''}`, { replace: true, state: { email: username, next: safeNext, verified: true } })
+        navigate(`/login${safeNext !== '/events' ? `?next=${encodeURIComponent(safeNext)}` : ''}`, { replace: true, viewTransition: true, state: { email: username, next: safeNext, verified: true } })
       })
     }
     if (mode === 'forgot') {
@@ -72,7 +73,7 @@ export default function AuthPage({ mode = 'login' }) {
     return run(async () => {
       const user = await signInWithPassword(email.trim().toLowerCase(), password)
       const profile = await api.getMyProfile()
-      navigate(profile.onboarding_required ? '/onboarding' : safeNext, { replace: true, state: { next: safeNext, name: user.profile.name } })
+      navigate(profile.onboarding_required ? '/onboarding' : safeNext, { replace: true, viewTransition: true, state: { next: safeNext, name: user.profile.name } })
     })
   }
 
@@ -83,31 +84,31 @@ export default function AuthPage({ mode = 'login' }) {
 
   const hostedSignIn = () => run(() => cognitoUserManager.signinRedirect({ state: { next: safeNext } }))
   const title = mode === 'signup' ? 'Create your account' : mode === 'verify' ? 'Check your email' : mode === 'forgot' ? 'Reset your password' : 'Welcome back'
-  const subtitle = mode === 'signup' ? 'A little holiday magic starts with your account.' : mode === 'verify' ? `Enter the code sent to ${email || 'your email address'}.` : mode === 'forgot' ? 'We’ll send a secure reset code to your verified email.' : 'Sign in to bring your people together this Christmas.'
+  const subtitle = mode === 'signup' ? 'Create an account and bring your favourite people together.' : mode === 'verify' ? `Enter the code sent to ${email || 'your email address'}.` : mode === 'forgot' ? 'We’ll send a password reset code to your verified email.' : 'Sign in to pick up where your circle left off.'
 
   return (
     <main className="auth-page">
       <section className="auth-story" aria-label="SantaBridge introduction">
         <Link to="/" className="auth-brand"><span className="auth-brand-mark">✦</span> SantaBridge</Link>
         <div className="auth-story-copy">
-          <p className="auth-eyebrow">Make room for a little wonder</p>
-          <h1>Bring your people<br />closer this Christmas.</h1>
-          <p className="auth-story-lede">Plan a thoughtful Secret Santa with private wishlists, fair draws, and the people you love.</p>
+          <p className="auth-eyebrow">Sharing happiness this Christmas Eve</p>
+          <h1>Bring your favourite<br />people together.</h1>
+          <p className="auth-story-lede">Make room for thoughtful gifts, shared moments, and a Christmas exchange everyone can enjoy.</p>
           <ul className="auth-promises">
-            <li><span>01</span> Make a circle for your people</li>
-            <li><span>02</span> Share wishes, your way</li>
-            <li><span>03</span> Keep every surprise personal</li>
+            <li><span>01</span> Invite your favourite people</li>
+            <li><span>02</span> Share gift ideas and preferences</li>
+            <li><span>03</span> Keep each assignment private</li>
           </ul>
         </div>
-        <p className="auth-story-foot">A little more together, wherever you are.</p>
+        <p className="auth-story-foot">Thoughtful gifting. Effortless planning.</p>
         <div className="auth-spark auth-spark-one" aria-hidden="true">✧</div>
         <div className="auth-spark auth-spark-two" aria-hidden="true">✳</div>
       </section>
 
       <section className="auth-card-wrap">
         <div className="auth-card">
-          <div className="auth-card-top"><span className="auth-mini-mark">✦</span><span>SantaBridge <i>·</i> Your holiday circle</span></div>
-          <header className="auth-heading"><p className="auth-eyebrow">{mode === 'verify' ? 'One last little step' : mode === 'forgot' ? 'Account help' : mode === 'signup' ? 'Start something lovely' : 'Your circle awaits'}</p><h2>{title}</h2><p>{subtitle}</p></header>
+          <div className="auth-card-top"><span className="auth-mini-mark">✦</span><span>SantaBridge <i>·</i> Sharing happiness this Christmas Eve</span></div>
+          <header className="auth-heading"><p className="auth-eyebrow">{mode === 'verify' ? 'Email verification' : mode === 'forgot' ? 'Account help' : mode === 'signup' ? 'Start your exchange' : 'Welcome back'}</p><h2>{title}</h2><p>{subtitle}</p></header>
           <form onSubmit={submit} className="auth-form">
             {mode === 'signup' && <label className="auth-field"><span>Full name</span><input autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="How should we call you?" required maxLength={120} /></label>}
             {(mode !== 'verify' || !email) && <label className="auth-field"><span>Email address</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required /></label>}
@@ -136,7 +137,7 @@ export default function AuthPage({ mode = 'login' }) {
             {mode === 'verify' && <p>Wrong email? <Link to="/signup">Go back to sign up</Link></p>}
             {mode === 'forgot' && <p><Link to={`/login${safeNext !== '/events' ? `?next=${encodeURIComponent(safeNext)}` : ''}`}>Back to sign in</Link></p>}
           </footer>
-          <p className="auth-security"><span aria-hidden="true">◇</span> Your password is handled by Amazon Cognito. SantaBridge never sees or stores it.</p>
+          <p className="auth-security"><span aria-hidden="true">◇</span> Your sign-in details stay protected.</p>
         </div>
       </section>
     </main>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,7 +31,7 @@ describe('branded Cognito authentication screens', () => {
     fireEvent.change(screen.getByPlaceholderText('Create a password'), { target: { value: 'SecretPass1!' } })
     fireEvent.change(screen.getByPlaceholderText('Enter it once more'), { target: { value: 'SecretPass1!' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
-    await screen.findByText(/a little holiday magic/i)
+    await waitFor(() => expect(auth.signUp).toHaveBeenCalled())
     expect(auth.signUp).toHaveBeenCalledWith({ username: 'anirban@example.com', password: 'SecretPass1!', options: { userAttributes: { email: 'anirban@example.com', name: 'Anirban Banerjee' } } })
     expect(sessionStorage.getItem('santabridge.pending-password')).toBeNull()
   })

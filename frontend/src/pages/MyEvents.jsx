@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
 import { ErrorNote, PageHead, Panel, ROLE_LABEL, STATUS_LABEL, Spinner, money, relative } from '../app/ui.jsx'
@@ -68,10 +68,10 @@ export default function MyEvents() {
       ) : list.length === 0 ? (
         <Panel className="empty">
           <p className="empty-title">No exchanges yet</p>
-          <p>Start one for your friends, or join with an invite link.</p>
+          <p>Bring your favourite people together, or join an exchange they’ve shared with you.</p>
           <div className="btn-row">
             <Link className="btn btn-primary" to="/create">
-              Create an event
+              Start an exchange
             </Link>
             <Link className="btn btn-ghost" to="/join">
               Join with a code

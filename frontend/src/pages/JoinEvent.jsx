@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
 import { invitePath, isLegacyInvite, parseInvite } from '../app/invite.js'
@@ -25,7 +26,7 @@ function EnterCode() {
             if (isLegacyInvite(code)) return setError(LEGACY_MESSAGE)
             const parsed = parseInvite(code)
             if (!parsed) return setError('That doesn’t look like a complete invite. Copy the whole link or code and try again.')
-            navigate(invitePath(parsed))
+            navigate(invitePath(parsed), { viewTransition: true })
           }}
         >
           <Field label="Invite link or code" id="code" error={error}>
@@ -102,10 +103,10 @@ function InvitePreview({ code, me }) {
     setBusy(true)
     try {
       await api.join(event.event_id, code, name.trim())
-      navigate(`/events/${event.event_id}`, { replace: true })
+      navigate(`/events/${event.event_id}`, { replace: true, viewTransition: true })
     } catch (err) {
       setBusy(false)
-      if (err.status === 409 && /already joined/i.test(err.message)) navigate(`/events/${event.event_id}`, { replace: true })
+      if (err.status === 409 && /already joined/i.test(err.message)) navigate(`/events/${event.event_id}`, { replace: true, viewTransition: true })
       else if (err.status === 404) setInvalid(true) // expired or revoked since the preview
       else if (err.status === 409 || err.status === 410) setClosed(true)
       else setApiError(err)

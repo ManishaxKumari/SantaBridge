@@ -39,10 +39,11 @@ export default function Landing() {
       <footer className="footer">
         <div className="footer-inner">
           <p className="footer-brand">
-            Secret Santa, <em>Sorted</em>
+            SantaBridge
           </p>
-          <p>Privacy-first, constraint-aware gift exchanges. Built for Amazon Winter Hacks.</p>
-          <p className="footer-small">Assignments are drawn and stored on the server. Only you can see who you’re gifting.</p>
+          <p className="footer-tagline">Sharing happiness this Christmas Eve.</p>
+          <p>Thoughtful gift exchanges, made easier to bring together.</p>
+          <p className="footer-small">Some surprises are worth keeping.</p>
         </div>
       </footer>
       <Loader ready={ready} />
