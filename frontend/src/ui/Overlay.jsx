@@ -24,7 +24,8 @@ export const CHAPTERS = [
 function Reveal({ text, active, className, as: Tag = 'h2', delay = 0 }) {
   const words = text.split(' ')
   return (
-    <Tag className={className} aria-label={text}>
+    <Tag className={className}>
+      <span className="sr-only">{text}</span>
       {words.map((w, i) => (
         <span className="mask" key={i} aria-hidden="true">
           <motion.span
@@ -53,7 +54,8 @@ function Eyebrow({ i }) {
 
 function DiscoverButton() {
   return (
-    <button className="discover" onClick={() => scrollToChapter(1)} aria-label="Discover the magic: start the story">
+    <button className="discover" onClick={() => scrollToChapter(1)}>
+      <span className="sr-only">Discover the magic: start the story</span>
       <svg viewBox="0 0 120 120" className="discover-ring" aria-hidden="true">
         <defs>
           <path id="circle" d="M60,60 m-46,0 a46,46 0 1,1 92,0 a46,46 0 1,1 -92,0" />

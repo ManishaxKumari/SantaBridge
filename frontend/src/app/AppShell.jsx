@@ -11,14 +11,25 @@ function ProfileMenu() {
   const me = activeProfile(s)
   const [open, setOpen] = useState(false)
   const ref = useRef()
+  const triggerRef = useRef()
   const location = useLocation()
   const navigate = useNavigate()
 
   useEffect(() => {
     const close = (e) => !ref.current?.contains(e.target) && setOpen(false)
+    const onKey = (e) => {
+      if (e.key === 'Escape' && open) {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
     document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
-  }, [])
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
   useEffect(() => {
     setOpen(false)
   }, [location.pathname])
@@ -33,15 +44,16 @@ function ProfileMenu() {
   return (
     <div className="profile-menu" ref={ref}>
       <button
+        ref={triggerRef}
         className="profile-trigger"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label={`Signed in as ${me.name}`}
       >
         <span className="avatar" aria-hidden="true">
           {me.name.slice(0, 1).toUpperCase()}
         </span>
+        <span className="sr-only">Signed in as</span>{' '}
         <span className="profile-name">{me.name}</span>
         <span aria-hidden="true" className="chev">
           ▾
@@ -58,7 +70,7 @@ function ProfileMenu() {
             transition={{ duration: 0.18 }}
           >
             <p className="menu-label">Signed in</p>
-            <p className="menu-item">{me.name}</p>
+            <p className="menu-user">{me.name}</p>
             <Link className="menu-item" role="menuitem" to="/account/addresses">Saved addresses</Link>
             <hr />
             <button className="menu-item" role="menuitem" onClick={async () => { const { redirectCognitoLogout } = await import('./cognito-auth.js'); await redirectCognitoLogout() }}>

@@ -38,7 +38,7 @@ export default function Onboarding() {
 
   if (!profile && !error) return <div className="center-pad"><Spinner label="Loading your profile" /></div>
   return (
-    <main className="onboarding-wrap">
+    <div className="onboarding-wrap">
       <div className="onboarding-art"><span className="onboarding-star">✦</span><p className="kicker">Make yourself at home</p><h1>Let’s get to know you.</h1><p>Add your name and phone number so your circle can recognize you. You can choose what to share in each exchange.</p><div className="onboard-step"><span>01</span><span>Your profile</span><i /><span>02</span><span>Saved places, if you like</span></div></div>
       <form className="onboarding-card" onSubmit={save}>
         <p className="auth-eyebrow">Your SantaBridge profile</p><h2>Welcome to your circle.</h2><p className="muted">Add your name and phone number to finish setting up your profile. Your phone number is not verified, and sharing it is always your choice.</p>
@@ -49,6 +49,6 @@ export default function Onboarding() {
         <button className="auth-submit" disabled={busy}>{busy ? 'Saving your details…' : 'Save and continue'}</button>
         <p className="auth-security"><span aria-hidden="true">◇</span> Your profile is stored privately and is never shown in an event roster.</p>
       </form>
-    </main>
+    </div>
   )
 }

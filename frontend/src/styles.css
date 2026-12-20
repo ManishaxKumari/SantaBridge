@@ -5,6 +5,58 @@
   --ivory: #fff0d9;
   --gold: #d8b477;
   --wine: #1d080d;
+
+  /* Centralized semantic color tokens (dark burgundy surface system) */
+  --bg-page: #260c12;
+  --bg-deep: #1d080d;
+  --bg-elevated: #38151d;
+  --bg-menu: #2a0a11;
+  --bg-input: #32151c;
+  --bg-input-readonly: #291016;
+  --text-primary: #fff1d9;
+  --text-secondary: #e5cfc6;
+  --text-muted: #c8ada7;
+  --text-label: #f3dfd2;
+  --text-placeholder: #bfa5a0;
+  --accent-gold: #d8b477;
+  --link-color: #e6c68a;
+  --link-hover: #fff1d9;
+  --border-subtle: rgba(216, 180, 119, 0.24);
+  --border-control: #98747a;
+  --border-control-hover: #c8a29f;
+  --focus-ring: #f2d49b;
+  --error-text: #ffa6ab;
+  --error-border: #ff7b86;
+  --error-bg: rgba(199, 40, 58, 0.2);
+  --success-text: #9ad6ac;
+  --success-border: #69b883;
+  --success-bg: rgba(46, 125, 75, 0.22);
+  --warning-text: #ffd089;
+  --disabled-bg: #2a1117;
+  --disabled-text: #b79c97;
+  --disabled-border: #6d4f55;
+
+  /* Light surface semantic tokens (auth & onboarding cards) */
+  --light-surface: #fffaf4;
+  --light-card-bg: rgba(255, 254, 252, 0.94);
+  --light-input-bg: #ffffff;
+  --light-input-disabled-bg: #f3ece7;
+  --light-text-primary: #18202d;
+  --light-text-secondary: #4a4549;
+  --light-text-muted: #5d5553;
+  --light-placeholder: #6b6362;
+  --light-border-control: #857b79;
+  --light-border-subtle: rgba(91, 46, 38, 0.16);
+  --light-link: #a31222;
+  --light-focus-ring: #9d1725;
+  --light-accent-gold: #7d4f16;
+  --light-error-text: #9a1423;
+  --light-error-border: #d97882;
+  --light-error-bg: #fff2f2;
+  --light-success-text: #225a34;
+  --light-success-border: #65a87a;
+  --light-success-bg: #effaf2;
+
   /* Hero title only */
   --snow: 'Snowburst One', 'Emilys Candy', Georgia, serif;
   /* Every other display face: headings, numerals, names */
@@ -22,8 +74,11 @@
 }
 
 html {
-  background: var(--wine);
-  color: var(--ivory);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  color-scheme: dark;
+  accent-color: var(--accent-gold);
+  scrollbar-color: var(--border-control) var(--bg-deep);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -56,8 +111,16 @@ button {
   cursor: pointer;
 }
 :focus-visible {
-  outline: 1px solid var(--gold);
-  outline-offset: 4px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ---------- Fixed layers ---------- */
@@ -169,7 +232,7 @@ button {
   bottom: max(28px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   margin: 0;
-  color: rgba(255, 241, 217, 0.68);
+  color: var(--text-secondary);
   font-size: 9px;
   letter-spacing: 0.22em;
   text-transform: uppercase;
@@ -243,13 +306,13 @@ button {
   gap: clamp(18px, 3vw, 44px);
 }
 .nav-links button {
-  opacity: 0.72;
+  color: var(--text-secondary);
   letter-spacing: inherit;
   text-transform: inherit;
-  transition: opacity 0.3s;
+  transition: color 0.3s;
 }
 .nav-links button:hover {
-  opacity: 1;
+  color: var(--text-primary);
 }
 .nav-actions {
   justify-self: end;
@@ -259,10 +322,11 @@ button {
 }
 .nav-signin {
   text-decoration: none;
-  opacity: 0.72;
+  color: var(--text-secondary);
+  transition: color 0.3s;
 }
 .nav-signin:hover {
-  opacity: 1;
+  color: var(--text-primary);
 }
 
 .pill {
@@ -291,14 +355,15 @@ button {
   font-size: 10px;
 }
 .pill-ghost {
-  color: var(--ivory);
-  background: rgba(255, 240, 217, 0.04);
-  border: 1px solid rgba(255, 240, 217, 0.35);
+  color: var(--text-primary);
+  background: rgba(56, 21, 29, 0.55);
+  border: 1px solid var(--border-control-hover);
   box-shadow: none;
   backdrop-filter: blur(8px);
 }
 .pill-ghost:hover {
-  background: rgba(255, 240, 217, 0.1);
+  background: rgba(56, 21, 29, 0.85);
+  border-color: var(--accent-gold);
   box-shadow: none;
 }
 .pill-gold {
@@ -367,7 +432,7 @@ button {
   margin: 22px 0 0;
   font-size: 15px;
   line-height: 1.7;
-  color: rgba(255, 240, 217, 0.78);
+  color: var(--text-secondary);
 }
 .body.center {
   margin-inline: auto;
@@ -456,7 +521,7 @@ button {
   font-size: 9px;
   letter-spacing: 0.3em;
   text-transform: uppercase;
-  opacity: 0.7;
+  color: var(--text-secondary);
 }
 .scroll-cue i {
   width: 1px;
@@ -663,7 +728,7 @@ button {
 .steps p {
   margin: 0;
   font-size: 13.5px;
-  color: rgba(255, 240, 217, 0.7);
+  color: var(--text-secondary);
 }
 
 .legend {
@@ -676,7 +741,7 @@ button {
   font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(255, 240, 217, 0.75);
+  color: var(--text-secondary);
 }
 .legend li {
   display: flex;
@@ -744,7 +809,7 @@ button {
   text-decoration-color: transparent;
 }
 .node-label.is-out {
-  color: rgba(255, 240, 217, 0.4);
+  color: var(--text-muted);
   text-decoration-color: #ff3347;
 }
 
@@ -782,14 +847,14 @@ button {
   font-style: italic;
   min-width: 26px;
   text-align: right;
-  opacity: 0.45;
-  transition: opacity 0.4s, color 0.4s;
+  color: var(--text-muted);
+  transition: color 0.4s;
 }
 .dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 240, 217, 0.5);
+  border: 1px solid var(--border-control-hover);
   transition: all 0.5s var(--ease);
 }
 .dot-label {
@@ -870,10 +935,11 @@ button {
   font-size: 10px;
   letter-spacing: 0.22em;
   text-transform: uppercase;
-  opacity: 0.75;
+  color: var(--text-secondary);
+  transition: color 0.3s;
 }
 .hud-skip:hover {
-  opacity: 1;
+  color: var(--text-primary);
 }
 
 /* ---------- Loader ---------- */
@@ -900,7 +966,7 @@ button {
   max-width: 900px;
   margin: 0 auto;
   text-align: center;
-  color: rgba(255, 240, 217, 0.7);
+  color: var(--text-secondary);
 }
 .footer-brand {
   font-family: var(--serif);
@@ -921,7 +987,7 @@ button {
 }
 .footer-small {
   font-size: 12px;
-  opacity: 0.7;
+  color: var(--text-muted);
 }
 
 /* ---------- Responsive ---------- */

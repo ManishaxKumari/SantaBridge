@@ -65,11 +65,24 @@ export default function Addresses() {
     {notice && <Notice tone="success">{notice}</Notice>}
     <Panel title={editing ? 'Edit this place' : 'Add a place'} kicker="Only you can manage saved addresses">
       <form className="stack" onSubmit={submit}>
-        <div className="row-2"><label className="auth-field"><span>Label</span><input value={form.label} onChange={(e) => set('label', e.target.value)} maxLength={40} required placeholder="Home, Work, Hostel" /></label><label className="auth-field"><span>Recipient name</span><input value={form.recipient_name} onChange={(e) => set('recipient_name', e.target.value)} maxLength={120} required /></label></div>
-        <div className="auth-field"><span>Address</span>{form.address_lines.map((line, i) => <input key={i} value={line} onChange={(e) => updateLine(i, e.target.value)} required={i === 0} placeholder={i === 0 ? 'Street and building' : 'Apartment, floor (optional)'} />)}<button type="button" className="auth-text-button align-left" onClick={() => set('address_lines', [...form.address_lines, ''])} disabled={form.address_lines.length >= 3}>+ Add address line</button></div>
-        <div className="row-2"><label className="auth-field"><span>City</span><input value={form.city} onChange={(e) => set('city', e.target.value)} required /></label><label className="auth-field"><span>State / region</span><input value={form.state} onChange={(e) => set('state', e.target.value)} required /></label></div>
-        <div className="row-2"><label className="auth-field"><span>Postal code</span><input value={form.postal_code} onChange={(e) => set('postal_code', e.target.value)} required /></label><label className="auth-field"><span>Country code</span><input value={form.country_code} onChange={(e) => set('country_code', e.target.value.toUpperCase())} required pattern="[A-Z]{2}" maxLength={2} /></label></div>
-        <label className="auth-check"><input type="checkbox" checked={form.is_default} onChange={(e) => set('is_default', e.target.checked)} /><span>Make this my default address</span></label>
+        <div className="row-2">
+          <label className="field" htmlFor="addr-label"><span>Label</span><input id="addr-label" value={form.label} onChange={(e) => set('label', e.target.value)} maxLength={40} required placeholder="Home, Work, Hostel" /></label>
+          <label className="field" htmlFor="addr-recipient"><span>Recipient name</span><input id="addr-recipient" autoComplete="name" value={form.recipient_name} onChange={(e) => set('recipient_name', e.target.value)} maxLength={120} required /></label>
+        </div>
+        <div className="field">
+          <label htmlFor="addr-line-0">Address</label>
+          {form.address_lines.map((line, i) => <input key={i} id={`addr-line-${i}`} aria-label={i === 0 ? undefined : `Address line ${i + 1}`} autoComplete={i === 0 ? 'address-line1' : i === 1 ? 'address-line2' : 'address-line3'} value={line} onChange={(e) => updateLine(i, e.target.value)} required={i === 0} placeholder={i === 0 ? 'Street and building' : 'Apartment, floor (optional)'} />)}
+          <button type="button" className="link-button" onClick={() => set('address_lines', [...form.address_lines, ''])} disabled={form.address_lines.length >= 3}>+ Add address line</button>
+        </div>
+        <div className="row-2">
+          <label className="field" htmlFor="addr-city"><span>City</span><input id="addr-city" autoComplete="address-level2" value={form.city} onChange={(e) => set('city', e.target.value)} required /></label>
+          <label className="field" htmlFor="addr-state"><span>State / region</span><input id="addr-state" autoComplete="address-level1" value={form.state} onChange={(e) => set('state', e.target.value)} required /></label>
+        </div>
+        <div className="row-2">
+          <label className="field" htmlFor="addr-postal"><span>Postal code</span><input id="addr-postal" autoComplete="postal-code" value={form.postal_code} onChange={(e) => set('postal_code', e.target.value)} required /></label>
+          <label className="field" htmlFor="addr-country"><span>Country code</span><input id="addr-country" autoComplete="country" value={form.country_code} onChange={(e) => set('country_code', e.target.value.toUpperCase())} required pattern="[A-Z]{2}" maxLength={2} /></label>
+        </div>
+        <label className="check-field" htmlFor="addr-default"><input id="addr-default" type="checkbox" checked={form.is_default} onChange={(e) => set('is_default', e.target.checked)} /><span>Make this my default address</span></label>
         <ErrorNote error={error} />
         <div className="btn-row"><button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save address'}</button>{editing && <button className="btn btn-ghost" type="button" onClick={cancel}>Cancel</button>}</div>
       </form>
