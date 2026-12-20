@@ -23,6 +23,7 @@ class Settings:
     aws_region: str = "ap-south-1"
     dynamodb_endpoint_url: str | None = None
     dynamodb_table_name: str = "SantaBridgeCore"
+    dynamodb_private_table_name: str = "SantaBridgePrivate"
     cognito_user_pool_id: str | None = None
     cognito_app_client_id: str | None = None
     # Browser origins allowed to call the API (the Amplify site in production).
@@ -42,6 +43,7 @@ def get_settings() -> Settings:
         aws_region=os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "ap-south-1")),
         dynamodb_endpoint_url=os.getenv("DYNAMODB_ENDPOINT_URL") or None,
         dynamodb_table_name=os.getenv("DYNAMODB_TABLE_NAME", "SantaBridgeCore"),
+        dynamodb_private_table_name=os.getenv("DYNAMODB_PRIVATE_TABLE_NAME", "SantaBridgePrivate"),
         cognito_user_pool_id=os.getenv("COGNITO_USER_POOL_ID") or None,
         cognito_app_client_id=os.getenv("COGNITO_APP_CLIENT_ID") or None,
         cors_allowed_origins=tuple(

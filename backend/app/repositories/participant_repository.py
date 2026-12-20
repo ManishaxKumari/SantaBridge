@@ -43,6 +43,10 @@ class ParticipantRepository(Protocol):
 
     def get_by_user(self, event_id: str, user_id: str) -> ParticipantResponse | None: ...
 
+    def get_user_id_by_participant(self, participant_id: str) -> str | None: ...
+
+    def get_by_participant_id(self, participant_id: str) -> ParticipantResponse | None: ...
+
     def list_by_event(self, event_id: str) -> list[ParticipantResponse]: ...
 
     def set_status(self, participant_id: str, status: str) -> ParticipantResponse | None: ...
@@ -71,6 +75,12 @@ class InMemoryParticipantRepository:
              if p.event_id == event_id and self._user_by_participant[p.participant_id] == user_id),
             None,
         )
+
+    def get_user_id_by_participant(self, participant_id: str) -> str | None:
+        return self._user_by_participant.get(participant_id)
+
+    def get_by_participant_id(self, participant_id: str) -> ParticipantResponse | None:
+        return self._participants.get(participant_id)
 
     def list_by_event(self, event_id: str) -> list[ParticipantResponse]:
         return sorted(
@@ -229,6 +239,26 @@ class DynamoDBParticipantRepository:
             ConsistentRead=True,
         ).get("Item")
         return _participant_from_item(item) if item else None
+
+    def get_user_id_by_participant(self, participant_id: str) -> str | None:
+        lookup = self._table.get_item(
+            Key={"PK": f"PARTICIPANT#{participant_id}", "SK": "MEMBERSHIP"},
+            ConsistentRead=True,
+        ).get("Item")
+        return str(lookup["user_id"]) if lookup and lookup.get("user_id") else None
+
+    def get_by_participant_id(self, participant_id: str) -> ParticipantResponse | None:
+        lookup = self._table.get_item(
+            Key={"PK": f"PARTICIPANT#{participant_id}", "SK": "MEMBERSHIP"},
+            ConsistentRead=True,
+        ).get("Item")
+        if lookup is None:
+            return None
+        member = self._table.get_item(
+            Key={"PK": f"EVENT#{lookup['event_id']}", "SK": f"MEMBER#{participant_id}"},
+            ConsistentRead=True,
+        ).get("Item")
+        return _participant_from_item(member) if member else None
 
     def list_by_event(self, event_id: str) -> list[ParticipantResponse]:
         items: list[dict[str, object]] = []

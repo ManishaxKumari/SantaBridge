@@ -6,7 +6,7 @@ from functools import lru_cache
 import boto3
 import jwt
 from botocore.exceptions import ClientError
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 
@@ -33,6 +33,13 @@ class CognitoPrincipal:
     subject: str
     access_token: str
     claims: dict[str, object]
+
+
+@dataclass(frozen=True)
+class VerifiedCognitoIdentity:
+    subject: str
+    email: str
+    email_verified: bool
 
 
 def _cognito_config() -> tuple[str, str, str]:
@@ -88,6 +95,37 @@ def authenticate_access_token(token: str) -> CognitoPrincipal:
     return CognitoPrincipal(subject=subject, access_token=token, claims=claims)
 
 
+def authenticate_id_token(token: str, expected_subject: str) -> VerifiedCognitoIdentity:
+    """Validate the OIDC ID token before using profile claims such as email."""
+    _, client_id, issuer = _cognito_config()
+    try:
+        signing_key = _jwks_client(issuer).get_signing_key_from_jwt(token).key
+        claims = jwt.decode(
+            token,
+            signing_key,
+            algorithms=["RS256"],
+            issuer=issuer,
+            audience=client_id,
+            options={"require": ["exp", "iat", "sub", "iss", "aud"]},
+        )
+    except (jwt.PyJWTError, jwt.PyJWKClientError, OSError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Cognito identity token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    if claims.get("token_use") != "id" or claims.get("sub") != expected_subject:
+        raise HTTPException(status_code=401, detail="Cognito identity does not match the access token.")
+    email = claims.get("email")
+    verified = claims.get("email_verified") in (True, "true")
+    if not isinstance(email, str) or not email or not verified:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "verified_email_required", "message": "A verified Cognito email is required."},
+        )
+    return VerifiedCognitoIdentity(subject=expected_subject, email=email, email_verified=True)
+
+
 def get_current_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> CognitoPrincipal:
@@ -101,6 +139,19 @@ def get_current_principal(
         return authenticate_access_token(credentials.credentials)
     except CognitoConfigurationError as exc:
         raise HTTPException(status_code=503, detail="Authentication is not configured.") from exc
+
+
+def get_verified_cognito_identity(
+    principal: CognitoPrincipal = Depends(get_current_principal),
+    id_token: str | None = Header(default=None, alias="X-Cognito-ID-Token"),
+) -> VerifiedCognitoIdentity:
+    if not id_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Verified Cognito ID token required for profile operations.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return authenticate_id_token(id_token, principal.subject)
 
 
 def cognito_client():

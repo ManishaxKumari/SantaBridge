@@ -37,7 +37,7 @@ function parseError(status, body) {
   return new ApiError(status, null, status >= 500 ? 'The server had a problem. Is the backend running?' : 'Request failed.')
 }
 
-async function request(method, path, { body, query } = {}) {
+async function request(method, path, { body, query, includeIdentityToken = false } = {}) {
   const url = new URL(BASE + path, window.location.origin)
   if (query) Object.entries(query).forEach(([k, v]) => v != null && url.searchParams.set(k, v))
   let res
@@ -46,7 +46,11 @@ async function request(method, path, { body, query } = {}) {
     if (!user?.access_token) throw new ApiError(401, 'unauthenticated', 'Sign in to continue.')
     res = await fetch(url, {
       method,
-      headers: { Authorization: `Bearer ${user.access_token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: {
+        Authorization: `Bearer ${user.access_token}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(includeIdentityToken && user.id_token ? { 'X-Cognito-ID-Token': user.id_token } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch (err) {
@@ -71,6 +75,16 @@ async function request(method, path, { body, query } = {}) {
 
 export const api = {
   myIdentity: () => request('GET', '/auth/me'),
+  getMyProfile: () => request('GET', '/users/me/profile', { includeIdentityToken: true }),
+  saveMyProfile: (payload) => request('PUT', '/users/me/profile', { body: payload, includeIdentityToken: true }),
+  listMyAddresses: () => request('GET', '/users/me/addresses', { includeIdentityToken: true }).then((r) => r.items),
+  createMyAddress: (payload) => request('POST', '/users/me/addresses', { body: payload, includeIdentityToken: true }),
+  updateMyAddress: (addressId, payload) => request('PUT', `/users/me/addresses/${encodeURIComponent(addressId)}`, { body: payload, includeIdentityToken: true }),
+  deleteMyAddress: (addressId) => request('DELETE', `/users/me/addresses/${encodeURIComponent(addressId)}`, { includeIdentityToken: true }),
+  getMyEventPrivacy: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/participants/me/privacy`, { includeIdentityToken: true }),
+  saveMyEventPrivacy: (eventId, payload) => request('PUT', `/events/${encodeURIComponent(eventId)}/participants/me/privacy`, { body: payload, includeIdentityToken: true }),
+  getParticipantContact: (eventId, participantId) => request('GET', `/events/${encodeURIComponent(eventId)}/participants/${encodeURIComponent(participantId)}/contact`),
+  getRecipientDeliveryAddress: (eventId) => request('GET', `/events/${encodeURIComponent(eventId)}/assignments/me/delivery-address`),
   /** Every event the signed-in person organizes or has joined, with their role. */
   myEvents: () => request('GET', '/events/me').then((r) => r.items),
   createEvent: (payload) => request('POST', '/events', { body: payload }),

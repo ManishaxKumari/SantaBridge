@@ -38,6 +38,11 @@ from app.repositories.rate_limit_repository import (
     InMemoryRateLimitRepository,
     RateLimitRepository,
 )
+from app.repositories.private_repository import (
+    DynamoDBPrivateRepository,
+    InMemoryPrivateRepository,
+    PrivateRepository,
+)
 from app.services.event_service import EventService
 from app.services.participant_service import ParticipantService
 from app.services.wishlist_service import WishlistService
@@ -45,6 +50,7 @@ from app.services.settings_service import SettingsService
 from app.services.draw_service import DrawService
 from app.services.withdrawal_service import WithdrawalService
 from app.services.membership_service import InvitationService, MembershipService
+from app.services.private_service import PrivateService
 from app.core.auth import (
     CognitoAuthService, CognitoConfigurationError, CognitoPrincipal,
     get_current_principal,
@@ -76,6 +82,12 @@ if _settings.storage_backend == "dynamodb":
     _draw_repository: DrawRepository = DynamoDBDrawRepository(_dynamodb_table)
     _invitation_repository: InvitationRepository = DynamoDBInvitationRepository(_dynamodb_table)
     _rate_limit_repository: RateLimitRepository = DynamoDBRateLimitRepository(_dynamodb_table)
+    _private_table = create_dynamodb_resource(_settings).Table(
+        _settings.dynamodb_private_table_name
+    )
+    _private_repository: PrivateRepository = DynamoDBPrivateRepository(
+        _private_table, _dynamodb_table
+    )
 else:
     _event_repository, _participant_repository = _build_event_and_participant_repositories()
     _wishlist_repository = InMemoryWishlistRepository()
@@ -83,6 +95,7 @@ else:
     _draw_repository = InMemoryDrawRepository()
     _invitation_repository = InMemoryInvitationRepository()
     _rate_limit_repository = InMemoryRateLimitRepository()
+    _private_repository = InMemoryPrivateRepository()
 
 
 def get_event_repository() -> EventRepository:
@@ -111,6 +124,10 @@ def get_invitation_repository() -> InvitationRepository:
 
 def get_rate_limit_repository() -> RateLimitRepository:
     return _rate_limit_repository
+
+
+def get_private_repository() -> PrivateRepository:
+    return _private_repository
 
 
 def get_event_service(repository: EventRepository = Depends(get_event_repository)) -> EventService:
@@ -183,6 +200,17 @@ def get_withdrawal_service(
         participant_repository,
         settings_repository,
         draw_repository,
+    )
+
+
+def get_private_service(
+    event_repository: EventRepository = Depends(get_event_repository),
+    participant_repository: ParticipantRepository = Depends(get_participant_repository),
+    private_repository: PrivateRepository = Depends(get_private_repository),
+    draw_service: DrawService = Depends(get_draw_service),
+) -> PrivateService:
+    return PrivateService(
+        event_repository, participant_repository, private_repository, draw_service
     )
 
 
