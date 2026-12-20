@@ -4,6 +4,7 @@ import { TransitionLink as Link, TransitionNavLink as NavLink } from './Transiti
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from './api.js'
 import { activeProfile, useIdentity } from './identity.js'
+import BrandLogo from '../brand/BrandLogo.jsx'
 
 function ProfileMenu() {
   const s = useIdentity()
@@ -83,16 +84,34 @@ export default function AppShell() {
     let current = true
     const expectedSub = identity.auth.user?.profile?.sub
     Promise.all([api.myIdentity(), api.getMyProfile()])
-      .then(([result, profile]) => {
+      .then(async ([result, profile]) => {
         if (!current) return
         setApiIdentity({ ok: result.sub === expectedSub })
         if (profile.onboarding_required && location.pathname !== '/onboarding') {
-          navigate('/onboarding', { replace: true, viewTransition: true, state: { next: location.pathname, name: identity.auth.user?.profile?.name ?? '' } })
+          navigate('/onboarding', { replace: true, viewTransition: true, state: { next: `${location.pathname}${location.search}${location.hash}`, name: identity.auth.user?.profile?.name ?? '' } })
+          return
+        }
+        const addressPromptKey = `santabridge.address-setup-dismissed:${expectedSub}`
+        let addressPromptDismissed = false
+        try { addressPromptDismissed = localStorage.getItem(addressPromptKey) === '1' } catch { /* Storage may be disabled. */ }
+        if (!addressPromptDismissed) {
+          try { addressPromptDismissed = sessionStorage.getItem(addressPromptKey) === '1' } catch { /* Storage may be disabled. */ }
+        }
+        if (!profile.onboarding_required && location.pathname !== '/onboarding' && location.pathname !== '/account/addresses' && !addressPromptDismissed) {
+          try {
+            const addresses = await api.listMyAddresses()
+            if (!current) return
+            if (addresses.length === 0) {
+              const next = `${location.pathname}${location.search}${location.hash}`
+              navigate(`/account/addresses?setup=1&next=${encodeURIComponent(next)}`, { replace: true, viewTransition: true })
+              return
+            }
+          } catch { /* Address management stays available if its service is temporarily unavailable. */ }
         }
       })
       .catch(() => current && setApiIdentity({ ok: false }))
     return () => { current = false }
-  }, [identity.auth.isAuthenticated, identity.auth.user?.profile?.sub, location.pathname, navigate])
+  }, [identity.auth.isAuthenticated, identity.auth.user?.profile?.sub, location.hash, location.pathname, location.search, navigate])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [location.pathname])
@@ -100,9 +119,9 @@ export default function AppShell() {
     <div className="app">
       <div className="app-bg" aria-hidden="true" />
       <header className="app-nav">
-        <Link to="/" className="brand">
-          SantaBridge
-          <sup>✶</sup>
+        <Link to="/" className="brand app-brand" aria-label="SantaBridge home">
+          <span className="app-brand-wide"><BrandLogo variant="horizontal" /></span>
+          <span className="app-brand-compact"><BrandLogo variant="icon" /></span>
         </Link>
         <nav className="app-links" aria-label="App">
           <NavLink to="/events" end>

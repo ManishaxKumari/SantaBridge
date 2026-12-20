@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import gsap from 'gsap'
 import { useNavigate } from 'react-router-dom'
 import { TransitionLink as Link } from '../app/TransitionLink.jsx'
+import BrandLogo from '../brand/BrandLogo.jsx'
 import { scroll, scrollToChapter, CHAPTER_COUNT } from '../scroll.js'
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
@@ -50,51 +51,6 @@ function Eyebrow({ i }) {
   )
 }
 
-/** The giant title lives *behind* the WebGL canvas so the globe overlaps it. */
-export function HeroTitle() {
-  const ref = useRef()
-  useLayoutEffect(() => {
-    const letters = ref.current.querySelectorAll('.hero-letter')
-    gsap.fromTo(
-      letters,
-      { yPercent: 105, opacity: 0 },
-      { yPercent: 0, opacity: 1, duration: 1.6, ease: 'expo.out', stagger: 0.045, delay: 0.9 },
-    )
-    const tick = () => {
-      const k = scroll.ks
-      const o = 1 - seg(k, 0.12, 0.6)
-      ref.current.style.opacity = String(o)
-      ref.current.style.transform = `translate3d(0, ${-k * 16}vh, 0) scale(${1 + k * 0.08})`
-      ref.current.style.visibility = o < 0.01 ? 'hidden' : 'visible'
-    }
-    gsap.ticker.add(tick)
-    const fit = () => {
-      const el = ref.current
-      el.style.fontSize = '100px'
-      const w = el.scrollWidth
-      el.style.fontSize = `${(100 * window.innerWidth * 0.94) / w}px`
-    }
-    fit()
-    document.fonts.ready.then(fit)
-    window.addEventListener('resize', fit)
-    return () => {
-      gsap.ticker.remove(tick)
-      window.removeEventListener('resize', fit)
-    }
-  }, [])
-  return (
-    <div className="hero-title-layer" aria-hidden="true">
-      <div className="hero-title" ref={ref}>
-        {'MERRY CHRISTMAS'.split('').map((c, i) => (
-          <span className="hero-mask" key={i}>
-            <span className="hero-letter">{c === ' ' ? ' ' : c}</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  )
-}
-
 function DiscoverButton() {
   return (
     <button className="discover" onClick={() => scrollToChapter(1)} aria-label="Discover the magic: start the story">
@@ -121,9 +77,8 @@ function Nav() {
   const navigate = useNavigate()
   return (
     <header className="nav">
-      <a className="brand" href="#" onClick={(e) => (e.preventDefault(), scrollToChapter(0))}>
-        SantaBridge
-        <sup>✶</sup>
+      <a className="brand" href="#" aria-label="SantaBridge home" onClick={(e) => (e.preventDefault(), scrollToChapter(0))}>
+        <BrandLogo variant="wordmark" />
       </a>
       <nav className="nav-links" aria-label="Story">
         <button onClick={() => scrollToChapter(3)}>How it works</button>

@@ -1,0 +1,12 @@
+{
+  "name": "SantaBridge",
+  "short_name": "SantaBridge",
+  "description": "Sharing happiness this Christmas Eve.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1C0509",
+  "theme_color": "#350B13",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

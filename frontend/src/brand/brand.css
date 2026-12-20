@@ -1,0 +1,109 @@
+.brand-logo {
+  --logo-gold: #d4af6a;
+  --logo-ivory: #fff1d9;
+  --logo-dark: #350b13;
+  display: inline-flex;
+  align-items: center;
+  color: var(--logo-ivory);
+  line-height: 1;
+  text-decoration: none;
+}
+.brand-logo-mark {
+  display: block;
+  flex: 0 0 auto;
+  width: 56px;
+  height: auto;
+}
+.brand-logo-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.brand-logo-word {
+  color: var(--logo-ivory);
+  font-family: var(--serif, Georgia, serif);
+  font-size: 25px;
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+}
+.brand-logo-star {
+  display: inline-block;
+  margin-left: 3px;
+  color: var(--logo-gold);
+  font-family: var(--sans, sans-serif);
+  font-size: 0.5em;
+  vertical-align: top;
+}
+.brand-logo-tagline {
+  color: var(--logo-gold);
+  font-family: var(--sans, sans-serif);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.11em;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.brand-logo--wordmark .brand-logo-word {
+  font-size: 22px;
+}
+.brand-logo--horizontal {
+  gap: 7px;
+}
+.brand-logo--horizontal .brand-logo-mark {
+  width: 49px;
+}
+.brand-logo--horizontal .brand-logo-word {
+  font-size: 23px;
+}
+.brand-logo--horizontal .brand-logo-tagline {
+  font-size: 8px;
+}
+.brand-logo--primary {
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.brand-logo--primary .brand-logo-mark {
+  width: 190px;
+}
+.brand-logo--primary .brand-logo-copy {
+  align-items: center;
+  gap: 10px;
+}
+.brand-logo--primary .brand-logo-word {
+  font-size: clamp(45px, 6vw, 76px);
+  letter-spacing: -0.045em;
+}
+.brand-logo--primary .brand-logo-tagline {
+  font-family: var(--serif, Georgia, serif);
+  font-size: clamp(14px, 1.5vw, 18px);
+  letter-spacing: 0.015em;
+}
+.brand-logo--large.brand-logo--primary .brand-logo-mark {
+  width: min(240px, 54vw);
+}
+.brand-logo--large.brand-logo--primary .brand-logo-word {
+  font-size: clamp(54px, 8vw, 92px);
+}
+.brand-logo--icon .brand-logo-mark {
+  width: 42px;
+}
+
+@media (max-width: 600px) {
+  .brand-logo--horizontal .brand-logo-mark {
+    width: 40px;
+  }
+  .brand-logo--horizontal .brand-logo-word {
+    font-size: 19px;
+  }
+  .brand-logo--horizontal .brand-logo-tagline {
+    font-size: 7px;
+  }
+  .brand-logo--primary .brand-logo-tagline {
+    white-space: normal;
+  }
+}

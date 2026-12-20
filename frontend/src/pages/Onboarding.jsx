@@ -32,7 +32,7 @@ export default function Onboarding() {
     try {
       const mobile = phone.trim().replace(/[\s()-]/g, '')
       await api.saveMyProfile({ full_name: name.trim(), mobile_number: mobile })
-      navigate(next, { replace: true, viewTransition: true })
+      navigate(`/account/addresses?setup=1&next=${encodeURIComponent(next)}`, { replace: true, viewTransition: true })
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
 

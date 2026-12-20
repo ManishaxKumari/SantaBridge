@@ -3,6 +3,7 @@ import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
 import { ErrorNote, PageHead, Panel, ROLE_LABEL, STATUS_LABEL, Spinner, money, relative } from '../app/ui.jsx'
+import BrandLogo from '../brand/BrandLogo.jsx'
 
 function EventRow({ m }) {
   const people = m.active_participant_count
@@ -67,6 +68,7 @@ export default function MyEvents() {
         </div>
       ) : list.length === 0 ? (
         <Panel className="empty">
+          <BrandLogo variant="icon" tone="gold" />
           <p className="empty-title">No exchanges yet</p>
           <p>Bring your favourite people together, or join an exchange they’ve shared with you.</p>
           <div className="btn-row">

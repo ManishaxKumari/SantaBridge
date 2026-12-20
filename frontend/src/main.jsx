@@ -7,6 +7,7 @@ import './styles.css'
 import './app/app.css'
 import './app/auth.css'
 import AppShell from './app/AppShell.jsx'
+import BrandLogo from './brand/BrandLogo.jsx'
 
 // The 3D landing page is heavy; app screens shouldn't pay for three.js.
 const Landing = lazy(() => import('./pages/Landing.jsx'))
@@ -22,7 +23,7 @@ const NotFound = lazy(() => import('./pages/NotFound.jsx'))
 createRoot(document.getElementById('root')).render(
   <AuthProvider userManager={cognitoUserManager} onSigninCallback={finishCognitoSignIn}>
     <BrowserRouter>
-      <Suspense fallback={<div className="route-loading">Shaking the snow globe…</div>}>
+      <Suspense fallback={<div className="route-loading"><BrandLogo variant="icon" tone="gold" /><span>SantaBridge</span></div>}>
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<AuthPage mode="login" />} />

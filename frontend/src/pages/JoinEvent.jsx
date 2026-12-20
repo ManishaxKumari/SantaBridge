@@ -5,6 +5,7 @@ import { api } from '../app/api.js'
 import { activeProfile, useIdentity } from '../app/identity.js'
 import { invitePath, isLegacyInvite, parseInvite } from '../app/invite.js'
 import { ErrorNote, Field, Notice, PageHead, Panel, Spinner, money, relative, when } from '../app/ui.jsx'
+import PrivacySettings from '../app/event/PrivacySettings.jsx'
 
 const LEGACY_MESSAGE = 'That’s an older event link, which no longer lets people join. Ask the organizer for a new invite link.'
 
@@ -72,6 +73,7 @@ function InvitePreview({ code, me }) {
   const [nameError, setNameError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [apiError, setApiError] = useState(null)
+  const [privacySetup, setPrivacySetup] = useState(false)
 
   const load = useCallback(() => {
     let live = true
@@ -103,7 +105,8 @@ function InvitePreview({ code, me }) {
     setBusy(true)
     try {
       await api.join(event.event_id, code, name.trim())
-      navigate(`/events/${event.event_id}`, { replace: true, viewTransition: true })
+      setPrivacySetup(true)
+      setBusy(false)
     } catch (err) {
       setBusy(false)
       if (err.status === 409 && /already joined/i.test(err.message)) navigate(`/events/${event.event_id}`, { replace: true, viewTransition: true })
@@ -136,6 +139,18 @@ function InvitePreview({ code, me }) {
         </div>
       </div>
     )
+
+  if (privacySetup) return <div className="narrow">
+    <PageHead eyebrow="One last choice" title="Set your sharing preferences">
+      <p>These choices apply only to {event.name}. Both start as No, and you can change them later.</p>
+    </PageHead>
+    <PrivacySettings
+      eventId={event.event_id}
+      setupMode
+      onSaved={() => navigate(`/events/${event.event_id}`, { replace: true, viewTransition: true })}
+      onSkip={() => navigate(`/events/${event.event_id}`, { replace: true, viewTransition: true })}
+    />
+  </div>
 
   return (
     <div className="narrow">

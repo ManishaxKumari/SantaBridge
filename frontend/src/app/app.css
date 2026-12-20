@@ -2,7 +2,11 @@
 .route-loading {
   min-height: 100vh;
   display: grid;
+  grid-auto-flow: column;
   place-items: center;
+  align-content: center;
+  justify-content: center;
+  gap: 12px;
   background: radial-gradient(ellipse at center, var(--burgundy), var(--wine));
   color: var(--gold);
   font-size: 11px;
@@ -60,6 +64,8 @@
 .app-nav > :last-child {
   justify-self: end;
 }
+.app-brand-wide { display: inline-flex; }
+.app-brand-compact { display: none; }
 .app-links {
   display: flex;
   gap: 6px;
@@ -1076,6 +1082,8 @@ input[aria-invalid='true'],
   }
 }
 @media (max-width: 720px) {
+  .app-brand-wide { display: none; }
+  .app-brand-compact { display: inline-flex; }
   .app-nav {
     grid-template-columns: 1fr auto;
   }

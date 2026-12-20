@@ -4,6 +4,7 @@ import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
 import { cognitoAuth, safeAuthMessage, signInWithPassword } from '../app/cognito-auth.js'
 import { cognitoUserManager } from '../app/cognito.js'
+import BrandLogo from '../brand/BrandLogo.jsx'
 
 const passwordHint = 'Use at least 8 characters with uppercase, lowercase, number, and symbol.'
 
@@ -89,9 +90,9 @@ export default function AuthPage({ mode = 'login' }) {
   return (
     <main className="auth-page">
       <section className="auth-story" aria-label="SantaBridge introduction">
-        <Link to="/" className="auth-brand"><span className="auth-brand-mark">✦</span> SantaBridge</Link>
+        <Link to="/" className="auth-brand"><BrandLogo variant="horizontal" showTagline /></Link>
         <div className="auth-story-copy">
-          <p className="auth-eyebrow">Sharing happiness this Christmas Eve</p>
+          <p className="auth-eyebrow">Sharing happiness this Christmas Eve.</p>
           <h1>Bring your favourite<br />people together.</h1>
           <p className="auth-story-lede">Make room for thoughtful gifts, shared moments, and a Christmas exchange everyone can enjoy.</p>
           <ul className="auth-promises">
@@ -107,7 +108,7 @@ export default function AuthPage({ mode = 'login' }) {
 
       <section className="auth-card-wrap">
         <div className="auth-card">
-          <div className="auth-card-top"><span className="auth-mini-mark">✦</span><span>SantaBridge <i>·</i> Sharing happiness this Christmas Eve</span></div>
+          <div className="auth-card-top"><BrandLogo variant="wordmark" showTagline /></div>
           <header className="auth-heading"><p className="auth-eyebrow">{mode === 'verify' ? 'Email verification' : mode === 'forgot' ? 'Account help' : mode === 'signup' ? 'Start your exchange' : 'Welcome back'}</p><h2>{title}</h2><p>{subtitle}</p></header>
           <form onSubmit={submit} className="auth-form">
             {mode === 'signup' && <label className="auth-field"><span>Full name</span><input autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="How should we call you?" required maxLength={120} /></label>}

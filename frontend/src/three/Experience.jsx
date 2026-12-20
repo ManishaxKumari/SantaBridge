@@ -8,6 +8,7 @@ import SnowGlobe from './SnowGlobe.jsx'
 import MatchGraph from './MatchGraph.jsx'
 import FloatingGifts from './FloatingGifts.jsx'
 import GiantPresent from './GiantPresent.jsx'
+import IntroJourney from './IntroJourney.jsx'
 
 /**
  * Camera per chapter: [posX, posY, posZ, targetX, targetY, targetZ, fov, responsive]
@@ -153,12 +154,18 @@ function Studio() {
   )
 }
 
-export default function Experience({ onReady }) {
+function CanvasFallback({ onFailure }) {
+  useEffect(() => { onFailure?.(new Error('WebGL is unavailable in this browser.')) }, [onFailure])
+  return <div className="scene-fallback" aria-hidden="true" />
+}
+
+export default function Experience({ onReady, introActive = false, introController, onIntroSceneReady, onError }) {
   return (
     <Canvas
       dpr={[1, 1.75]}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
-      camera={{ fov: 35, position: [0, 0.2, 8.2], near: 0.05, far: 80 }}
+      camera={{ fov: introActive ? 42 : 35, position: [0, 0.2, introActive ? 14 : 8.2], near: 0.05, far: 80 }}
+      fallback={<CanvasFallback onFailure={onError} />}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping
         gl.toneMappingExposure = 1.08
@@ -166,15 +173,21 @@ export default function Experience({ onReady }) {
         onReady?.()
       }}
     >
-      <Rig />
-      <Lights />
-      <Studio />
-      <SnowGlobe />
-      <FloatingGifts />
-      <MatchGraph />
-      <GiantPresent />
-      <OuterSnow />
-      <Sparkles count={isMobile() ? 40 : 90} scale={[14, 8, 8]} size={2.2} speed={0.25} color="#e9c98f" opacity={0.6} />
+      {introActive ? (
+        <IntroJourney controllerRef={introController} onReady={onIntroSceneReady} onError={onError} />
+      ) : (
+        <>
+          <Rig />
+          <Lights />
+          <Studio />
+          <SnowGlobe />
+          <FloatingGifts />
+          <MatchGraph />
+          <GiantPresent />
+          <OuterSnow />
+          <Sparkles count={isMobile() ? 40 : 90} scale={[14, 8, 8]} size={2.2} speed={0.25} color="#e9c98f" opacity={0.6} />
+        </>
+      )}
     </Canvas>
   )
 }

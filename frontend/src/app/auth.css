@@ -88,18 +88,27 @@
 .onboard-step { display: flex; align-items: center; gap: 9px; margin-top: 32px; color: rgba(255, 240, 217, .68); font-size: 10px; }
 .onboard-step > span:nth-of-type(odd) { color: var(--gold); font-family: var(--serif); font-size: 13px; }
 .onboard-step i { flex: 1; height: 1px; background: rgba(216, 180, 119, .24); }
-.onboarding-card { display: flex; flex-direction: column; gap: 18px; background: rgba(255, 240, 217, .055); }
+.onboarding-card { display: flex; flex-direction: column; gap: 18px; color: #24232a; background: #fffaf4; border-color: rgba(91, 46, 38, .14); box-shadow: 0 24px 70px rgba(14, 3, 7, .24), inset 0 1px 0 #fff; }
 .onboarding-card > p { margin: 0; }
-.onboarding-card .muted { font-size: 13px; line-height: 1.55; }
+.onboarding-card .auth-eyebrow { color: #87331f; }
+.onboarding-card .muted { color: #5e5655; font-size: 13px; line-height: 1.55; }
+.onboarding-card .auth-field { color: #29242a; }
+.onboarding-card .auth-field small { color: #655e5c; }
+.onboarding-card .auth-security { color: #625d5a; }
 .onboarding-card .auth-submit { margin-top: 4px; }
 .saved-address-list { list-style: none; margin: 0; padding: 0; }
 .saved-address-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; padding: 16px 0; border-top: 1px solid rgba(216, 180, 119, .16); }
 .saved-address-list p { margin: 8px 0 0; color: rgba(255, 240, 217, .68); font-size: 13px; line-height: 1.7; }
 .saved-address-heading { display: flex; gap: 8px; align-items: center; }
 .privacy-form { display: grid; gap: 15px; }
-.privacy-choice { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 0; border-top: 1px solid rgba(216, 180, 119, .16); cursor: pointer; }
-.privacy-choice-copy { display: grid; gap: 5px; }
-.privacy-choice-copy small { color: rgba(255, 240, 217, .62); font-size: 12px; line-height: 1.5; }
+.privacy-question { min-width: 0; margin: 0; padding: 15px 0 0; border: 0; border-top: 1px solid rgba(216, 180, 119, .22); }
+.privacy-question legend { padding: 0; color: var(--ivory); font-size: 15px; font-weight: 700; }
+.privacy-question > p { margin: 8px 0 12px; color: rgba(255, 240, 217, .72); font-size: 12px; line-height: 1.5; }
+.privacy-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.privacy-options label { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 9px 13px; border: 1px solid rgba(255, 240, 217, .3); border-radius: 999px; color: var(--ivory); background: rgba(28, 5, 9, .2); font-size: 12px; cursor: pointer; }
+.privacy-options label:has(input:checked) { border-color: var(--gold); background: rgba(212, 175, 106, .16); }
+.privacy-options input { accent-color: #d4af6a; }
+.privacy-options input:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 .privacy-toggle { appearance: none; position: relative; flex: none; width: 48px; height: 27px; margin: 0; border: 1px solid rgba(255, 240, 217, .28); border-radius: 999px; background: rgba(255, 240, 217, .15); cursor: pointer; transition: .2s; }
 .privacy-toggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #f3eadf; transition: transform .2s; }
 .privacy-toggle:checked { border-color: #d8b477; background: #9d1725; }

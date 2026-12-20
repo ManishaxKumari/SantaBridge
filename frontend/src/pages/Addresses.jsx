@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { TransitionLink as Link } from '../app/TransitionLink.jsx'
 import { api } from '../app/api.js'
+import { useIdentity } from '../app/identity.js'
 import { ErrorNote, Notice, PageHead, Panel, Spinner } from '../app/ui.jsx'
 
 const blank = { label: 'Home', recipient_name: '', address_lines: [''], city: '', state: '', postal_code: '', country_code: 'IN', is_default: false }
 
 export default function Addresses() {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const identity = useIdentity()
+  const setup = searchParams.get('setup') === '1'
+  const requestedNext = searchParams.get('next') ?? '/events'
+  const next = requestedNext.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : '/events'
   const [items, setItems] = useState(null)
   const [form, setForm] = useState(blank)
   const [editing, setEditing] = useState(null)
@@ -33,6 +41,7 @@ export default function Addresses() {
       else await api.createMyAddress(payload)
       cancel(); setNotice(editing ? 'Address updated. Any older event consent needs to be granted again.' : 'Address saved privately.')
       await refresh()
+      if (setup) finishSetup()
     } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const remove = async (address) => {
@@ -41,6 +50,15 @@ export default function Addresses() {
     try { await api.deleteMyAddress(address.address_id); setNotice('Address deleted.'); await refresh() } catch (err) { setError(err) } finally { setBusy(false) }
   }
   const updateLine = (index, value) => set('address_lines', form.address_lines.map((line, i) => i === index ? value : line))
+  const finishSetup = () => {
+    const sub = identity.auth.user?.profile?.sub
+    if (sub) {
+      const key = `santabridge.address-setup-dismissed:${sub}`
+      try { localStorage.setItem(key, '1') } catch { /* Try session storage below. */ }
+      try { sessionStorage.setItem(key, '1') } catch { /* Storage may be disabled. */ }
+    }
+    navigate(next, { replace: true, viewTransition: true })
+  }
 
   return <div className="narrow address-page">
     <PageHead eyebrow="Your private details" title="Saved places"><p>Save a home, work, or hostel address once. You decide event by event whether your assigned Secret Santa may see one.</p></PageHead>
@@ -59,6 +77,7 @@ export default function Addresses() {
     <Panel title="Your address book" kicker="Stored in your private profile">
       {!items ? <Spinner label="Loading addresses" /> : items.length === 0 ? <p className="muted">No saved places yet. Add one whenever you’re ready.</p> : <ul className="saved-address-list">{items.map((item) => <li key={item.address_id}><div><div className="saved-address-heading"><strong>{item.label}</strong>{item.is_default && <span className="tag">Default</span>}</div><p>{item.recipient_name}<br />{item.address_lines.join(', ')}<br />{item.city}, {item.state} {item.postal_code} · {item.country_code}</p></div><div className="btn-row"><button className="btn btn-ghost btn-sm" onClick={() => edit(item)}>Edit</button><button className="btn btn-danger-ghost btn-sm" disabled={busy} onClick={() => remove(item)}>Delete</button></div></li>)}</ul>}
     </Panel>
-    <p className="muted small">Address sharing is off by default. Open an event’s privacy settings to give your current Secret Santa access after reveal.</p><Link to="/events">Back to your events</Link>
+    <p className="muted small">Address sharing is off by default. Open an event’s privacy settings to give your current Secret Santa access after reveal.</p>
+    {setup ? <div className="btn-row"><button className="btn btn-ghost" type="button" onClick={finishSetup}>I’ll add this later</button></div> : <Link to="/events">Back to your events</Link>}
   </div>
 }
