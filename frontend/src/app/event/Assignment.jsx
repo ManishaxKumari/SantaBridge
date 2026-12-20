@@ -16,12 +16,14 @@ function TheirWishlist({ wishlist, event }) {
         <ul>
           {wishlist.items.map((item) => (
             <li key={item.item_id}>
+              {item.image_url && <img className="wish-product-image" src={item.image_url} alt="" loading="lazy" />}
               <div>
                 <strong>{item.product_name}</strong>
                 {item.description && <span className="muted small">{item.description}</span>}
+                {item.max_preferred_price != null && <span className="muted small">Preferred maximum: {money(item.max_preferred_price, item.currency)}</span>}
               </div>
-              <span className="their-price">{money(item.estimated_price, item.currency)}</span>
-              <a className="their-link" href={item.amazon_search_url} target="_blank" rel="noreferrer noopener">
+              {item.estimated_price != null && <span className="their-price">{money(item.estimated_price, item.currency)}</span>}
+              <a className="their-link" href={item.product_url || item.amazon_search_url} target="_blank" rel="noreferrer noopener">
                 Find it ↗
               </a>
             </li>

@@ -30,8 +30,10 @@ repositories selected through environment configuration. These features are impl
 
 - Event creation and retrieval.
 - Participant join, event roster listing, and withdrawal.
-- Private wishlist submission/retrieval, including safely encoded Amazon India
-  search links. Links are search shortcuts; no product information is fetched.
+- Private flexible wishlists: a title is sufficient; details, price estimate,
+  preferred maximum, and a specific Amazon.in product URL are optional. Search
+  links cap results at the event budget. Product catalog data is not fetched or
+  fabricated; eligible Amazon Creators API access is not configured.
 - Preferred givers, forbidden givers, and forbidden recipients.
 - Hard-constraint validation, perfect matching, soft preference scoring, and
   independent assignment validation.

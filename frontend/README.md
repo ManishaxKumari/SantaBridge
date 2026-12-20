@@ -94,5 +94,10 @@ view, shell, shared UI, dashboard panels in `src/app/event`) and `src/pages`.
   backend; the deployed Lambda always uses DynamoDB.
 - **Recipient's wishlist:** after the reveal, the gift card shows the wishlist
   of the one person you drew (`GET /events/{id}/assignments/me/wishlist`).
+- Wishlist ideas require only a title; details, estimated price, preferred
+  maximum, and a specific Amazon.in product URL are optional. Amazon search
+  links include an event-budget price filter. Product catalog cards and images
+  are unavailable until eligible Amazon Creators API credentials are configured;
+  the app does not scrape or invent product data.
 - **Hosting:** see [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md). The SPA needs the
   rewrite rule in `amplify-rewrites.json` so deep links load `/index.html`.

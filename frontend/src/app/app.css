@@ -797,6 +797,33 @@ input[aria-invalid='true'],
 .wish-fields .wide {
   grid-column: 1 / -1;
 }
+.wish-fields textarea {
+  resize: vertical;
+  min-height: 58px;
+}
+.wish-product-image {
+  width: 54px;
+  height: 54px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .92);
+}
+.wish-readonly-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.wish-readonly-copy a {
+  color: var(--gold);
+  font-size: 12px;
+}
+.wish-search-link {
+  color: var(--gold);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .wish-item .icon-btn {
   margin-top: 6px;
 }

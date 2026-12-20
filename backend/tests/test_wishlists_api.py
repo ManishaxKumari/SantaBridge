@@ -80,11 +80,74 @@ def test_successful_wishlist_submission_returns_items_and_discovery_link(client)
     assert body["submitted"] is True
     assert body["items"][0]["currency"] == "INR"
     assert body["items"][0]["amazon_search_url"] == (
-        "https://www.amazon.in/s?k=Wireless+headphones"
+        "https://www.amazon.in/s?k=Wireless+headphones&rh=p_36%3A0-5000"
     )
     assert body["discovery"]["title"] == "Find other items?"
     assert body["discovery"]["search_query"] == "gift ideas"
-    assert body["discovery"]["amazon_search_url"] == "https://www.amazon.in/s?k=gift+ideas"
+    assert body["discovery"]["max_price"] == "50.00"
+    assert body["discovery"]["amazon_search_url"] == "https://www.amazon.in/s?k=gift+ideas&rh=p_36%3A0-5000"
+
+
+def test_title_only_wishlist_item_is_valid_and_budget_search_is_returned(client):
+    event_id = create_event(client)
+    join(client, event_id)
+
+    response = client.post(wishlist_url(event_id), json={
+        "user_id": "user-1",
+        "items": [{"product_name": "A cosy scarf"}],
+    })
+
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    assert item["estimated_price"] is None
+    assert item["max_preferred_price"] is None
+    assert item["description"] is None
+    assert item["product_url"] is None
+    assert item["image_url"] is None
+    assert parse_qs(urlparse(item["amazon_search_url"]).query) == {
+        "k": ["A cosy scarf"], "rh": ["p_36:0-5000"],
+    }
+
+
+def test_optional_maximum_price_caps_search_and_specific_amazon_product_link_is_saved(client):
+    event_id = create_event(client)
+    join(client, event_id)
+    product_url = "https://www.amazon.in/dp/B012345678"
+
+    response = client.post(wishlist_url(event_id), json={
+        "user_id": "user-1",
+        "items": [{
+            "product_name": "Steel bottle",
+            "description": "One litre, blue",
+            "max_preferred_price": "20.00",
+            "product_url": product_url,
+        }],
+    })
+
+    assert response.status_code == 200, response.text
+    item = response.json()["items"][0]
+    assert item["max_preferred_price"] == "20.00"
+    assert item["product_url"] == product_url
+    assert item["amazon_search_url"] == "https://www.amazon.in/s?k=Steel+bottle&rh=p_36%3A0-2000"
+    own = client.get(f"{wishlist_url(event_id)}/me", params={"user_id": "user-1"})
+    assert own.json()["items"][0]["product_url"] == product_url
+
+
+@pytest.mark.parametrize("product_url", [
+    "http://www.amazon.in/dp/B012345678",
+    "https://example.com/dp/B012345678",
+    "https://www.amazon.in/s?k=not-a-product",
+])
+def test_product_url_must_be_an_https_amazon_india_product_page(client, product_url):
+    event_id = create_event(client)
+    join(client, event_id)
+
+    response = client.post(wishlist_url(event_id), json={
+        "user_id": "user-1",
+        "items": [{"product_name": "Bottle", "product_url": product_url}],
+    })
+
+    assert response.status_code == 422
 
 
 def test_get_my_wishlist_returns_only_requesting_participants_wishlist(client):
@@ -239,6 +302,19 @@ def test_estimated_price_must_be_a_positive_amount(client, price):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("price", ["0", "-1", "not-money"])
+def test_preferred_maximum_price_must_be_positive_when_set(client, price):
+    event_id = create_event(client)
+    join(client, event_id)
+
+    response = client.post(wishlist_url(event_id), json={
+        "user_id": "user-1",
+        "items": [{"product_name": "Gift", "max_preferred_price": price}],
+    })
+
+    assert response.status_code == 422
+
+
 def test_amazon_search_url_encodes_reserved_characters_and_unicode(client):
     event_id = create_event(client)
     join(client, event_id)
@@ -257,4 +333,4 @@ def test_amazon_search_url_encodes_reserved_characters_and_unicode(client):
     parsed = urlparse(url)
     assert parsed.scheme == "https"
     assert parsed.netloc == "www.amazon.in"
-    assert parse_qs(parsed.query) == {"k": [product_name]}
+    assert parse_qs(parsed.query) == {"k": [product_name], "rh": ["p_36:0-5000"]}

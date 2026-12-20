@@ -490,17 +490,24 @@ Request:
   "user_id": "dev-user-123",
   "items": [
     {
-      "product_name": "Wireless headphones",
-      "description": "Over-ear, any color",
-      "estimated_price": 2499.00
+      "product_name": "Steel bottle",
+      "description": "One litre, blue",
+      "estimated_price": 700.00,
+      "max_preferred_price": 800.00,
+      "product_url": "https://www.amazon.in/dp/B012345678"
     }
   ]
 }
 ```
 
-`items` may be empty. Each estimated price must be a positive decimal amount
-with at most two decimal places. Item currency is inherited from the event and
-is not independently accepted from the client.
+`items` may be empty and may contain up to 50 gift ideas. `product_name` is the
+only required gift field. `description`, participant-provided `estimated_price`,
+`max_preferred_price`, and a selected Amazon India product URL are optional.
+Prices, when supplied, must be positive decimal amounts with at most two decimal
+places. `product_url`, if supplied, must be an HTTPS Amazon.in product page.
+Item currency is inherited from the event and is not accepted from the client.
+The search URL caps results at the lower of the event budget and the item's
+`max_preferred_price`, when present.
 
 Response `200`:
 
@@ -512,29 +519,40 @@ Response `200`:
   "items": [
     {
       "item_id": "wli_opaque",
-      "product_name": "Wireless headphones",
-      "description": "Over-ear, any color",
-      "estimated_price": "2499.00",
+      "product_name": "Steel bottle",
+      "description": "One litre, blue",
+      "estimated_price": "700.00",
+      "max_preferred_price": "800.00",
       "currency": "INR",
-      "amazon_search_url": "https://www.amazon.in/s?k=Wireless+headphones"
+      "amazon_search_url": "https://www.amazon.in/s?k=Steel+bottle&rh=p_36%3A0-80000",
+      "product_url": "https://www.amazon.in/dp/B012345678",
+      "amazon_asin": null,
+      "image_url": null
     }
   ],
   "updated_at": "2026-12-01T12:00:00Z",
   "discovery": {
     "title": "Find other items?",
     "search_query": "gift ideas",
-    "amazon_search_url": "https://www.amazon.in/s?k=gift+ideas"
+    "amazon_search_url": "https://www.amazon.in/s?k=gift+ideas&rh=p_36%3A0-100000",
+    "max_price": "1000.00"
   }
 }
 ```
 
-The Amazon URLs are safely URL-encoded search links only. No Amazon API is
-called and no price, image, rating, or availability data is fetched. The
-estimated price is participant-provided and is not verified.
+Search URLs are safely encoded Amazon.in links with the event budget applied as
+the maximum price; an item's lower preferred maximum further tightens that
+filter. A participant may also save a specific HTTPS Amazon.in product URL.
+There is currently no eligible/configured Amazon catalog API integration, so
+the backend does not fetch or fabricate product titles, prices, images, ratings,
+or availability. `image_url` and `amazon_asin` are nullable selection metadata
+reserved for real catalog data; the current manual flow returns them as null
+unless an ASIN is explicitly supplied. `estimated_price` remains an unverified
+participant estimate.
 
 Statuses: `200`, `403` caller is not an active participant, `404` event not
 found, `409` event is not open or the wishlist deadline has passed, `422`
-invalid product name, price, or request shape.
+invalid title, price, Amazon product URL, or request shape.
 
 Authentication: Cognito access token required. The service checks that the
 verified subject maps to an active participant in this event.
@@ -877,7 +895,10 @@ class RestrictionsResponse(APIModel):
 class WishlistItemCreate(APIModel):
     product_name: Annotated[str, Field(min_length=1, max_length=160)]
     description: Annotated[str, Field(max_length=1000)] | None = None
-    estimated_price: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
+    estimated_price: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)] | None = None
+    max_preferred_price: Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)] | None = None
+    product_url: str | None = None  # HTTPS Amazon.in product page only.
+    amazon_asin: str | None = None
 
 class WishlistSubmitRequest(APIModel):
     user_id: OpaqueId | None = None  # Legacy input; ignored by routes.
@@ -887,9 +908,13 @@ class WishlistItem(APIModel):
     item_id: OpaqueId
     product_name: str
     description: str | None
-    estimated_price: Decimal
+    estimated_price: Decimal | None
+    max_preferred_price: Decimal | None
     currency: str
     amazon_search_url: str
+    product_url: str | None
+    amazon_asin: str | None
+    image_url: str | None  # Null until genuine catalog API data is available.
 
 class WishlistRequest(APIModel):
     event_id: OpaqueId

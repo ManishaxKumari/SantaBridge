@@ -145,6 +145,28 @@ def test_wishlist_round_trip_update_and_user_event_isolation(table):
     ).items == []
 
 
+def test_legacy_wishlist_rows_without_new_optional_fields_remain_readable(table):
+    seed_event_members(table)
+    repo = DynamoDBWishlistRepository(table)
+    repo.save(make_wishlist(), "user-a")
+    key = {"PK": "EVENT#evt_private", "SK": "WISHLIST#participant-a"}
+    stored = table.get_item(Key=key, ConsistentRead=True)["Item"]
+    for field in ("max_preferred_price", "product_url", "amazon_asin", "image_url"):
+        stored["items"][0].pop(field, None)
+    stored["discovery"].pop("max_price", None)
+    table.put_item(Item=stored)
+
+    legacy = DynamoDBWishlistRepository(table).get_for_user("evt_private", "user-a")
+
+    assert legacy is not None
+    assert legacy.items[0].product_name == "Headphones"
+    assert legacy.items[0].estimated_price == Decimal("2499.50")
+    assert legacy.items[0].max_preferred_price is None
+    assert legacy.items[0].product_url is None
+    assert legacy.items[0].image_url is None
+    assert legacy.discovery.max_price is None
+
+
 def test_wishlist_requires_open_event_active_owned_membership(table):
     events, participants = seed_event_members(table)
     repo = DynamoDBWishlistRepository(table)

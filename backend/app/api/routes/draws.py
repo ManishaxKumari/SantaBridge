@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.dependencies import get_current_user_id, get_draw_service, get_wishlist_repository
+from app.api.dependencies import get_current_user_id, get_draw_service, get_event_repository, get_wishlist_repository
 from app.matching import MatchingError
 from app.schemas.draws import (
     AssignmentResponse,
@@ -20,9 +20,11 @@ from app.services.draw_service import (
     AssignmentAccessError,
 )
 from app.repositories.wishlist_repository import WishlistRepository
+from app.repositories.event_repository import EventRepository
 from app.schemas.wishlists import GiftDiscoveryResponse, RecipientWishlistResponse
 from app.services.event_service import EventNotFoundError
 from app.services.wishlist_service import GENERAL_SEARCH_QUERY, amazon_search_url
+from app.services.event_service import EventService
 
 router = APIRouter(prefix="/events/{event_id}/draws", tags=["draws"])
 assignments_router = APIRouter(
@@ -136,29 +138,47 @@ def get_my_assignment(
 def get_my_recipient_wishlist(
     event_id: str,
     service: DrawService = Depends(get_draw_service),
+    events: EventRepository = Depends(get_event_repository),
     wishlists: WishlistRepository = Depends(get_wishlist_repository),
     user_id: str = Depends(get_current_user_id),
 ) -> RecipientWishlistResponse:
     """The caller's own recipient's wishlist. Same gate as /assignments/me:
     revealed event, active caller, valid current assignment."""
     assignment = get_my_assignment(event_id, service, user_id)
+    event = EventService(events).get_event(event_id)
     recipient = assignment.recipient
     saved = wishlists.get_for_participant(event_id, recipient.participant_id)
     discovery = (
-        saved.discovery
+        GiftDiscoveryResponse(
+            amazon_search_url=amazon_search_url(GENERAL_SEARCH_QUERY, event.budget.amount),
+            search_query=GENERAL_SEARCH_QUERY,
+            max_price=event.budget.amount,
+        )
         if saved is not None
         else GiftDiscoveryResponse(
-            amazon_search_url=amazon_search_url(GENERAL_SEARCH_QUERY),
+            amazon_search_url=amazon_search_url(GENERAL_SEARCH_QUERY, event.budget.amount),
             search_query=GENERAL_SEARCH_QUERY,
+            max_price=event.budget.amount,
         )
     )
+    items = [
+        item.model_copy(update={
+            "amazon_search_url": amazon_search_url(
+                item.product_name,
+                min(event.budget.amount, item.max_preferred_price)
+                if item.max_preferred_price is not None
+                else event.budget.amount,
+            )
+        })
+        for item in saved.items
+    ] if saved else []
     return RecipientWishlistResponse(
         event_id=event_id,
         draw_version=assignment.draw_version,
         recipient_participant_id=recipient.participant_id,
         recipient_display_name=recipient.display_name,
         submitted=bool(saved and saved.submitted),
-        items=saved.items if saved else [],
+        items=items,
         updated_at=saved.updated_at if saved else None,
         discovery=discovery,
     )
