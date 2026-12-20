@@ -67,7 +67,7 @@ export function safeAuthMessage(error) {
   const messages = {
     UsernameExistsException: 'We could not complete sign up. If you already have an account, sign in or reset your password; otherwise check the email address and try again.',
     UserNotConfirmedException: 'If this email needs verification, request a new code to continue. Otherwise, return to sign in.',
-    UserNotFoundException: 'We could not find that account. Check the email address and try again.',
+    UserNotFoundException: 'If this email is registered, follow the instructions sent to it. Check the address and try again.',
     NotAuthorizedException: 'Email or password is incorrect. Check them and try again.',
     CodeMismatchException: 'That code is incorrect. Check the email and try again.',
     ExpiredCodeException: 'That code has expired. Request a new one and try again.',

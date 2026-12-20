@@ -13,5 +13,7 @@ describe('Cognito email verification errors', () => {
     expect(safeAuthMessage({ name: 'UsernameExistsException' })).toMatch(/if you already have an account/i)
     expect(safeAuthMessage({ name: 'UsernameExistsException' })).not.toMatch(/account already exists/i)
     expect(safeAuthMessage({ name: 'UserNotConfirmedException' })).toMatch(/if this email needs verification/i)
+    expect(safeAuthMessage({ name: 'UserNotFoundException' })).toMatch(/if this email is registered/i)
+    expect(safeAuthMessage({ name: 'UserNotFoundException' })).not.toMatch(/could not find that account/i)
   })
 })
