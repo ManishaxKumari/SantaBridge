@@ -52,6 +52,42 @@ function Eyebrow({ i }) {
   )
 }
 
+function HeroHeadline({ active }) {
+  const reducedMotion = useReducedMotion()
+  const text = 'Your Secret Santa Sorted'
+  const words = text.split(' ')
+  let charIndex = 0
+
+  return (
+    <h1 className="hero-headline">
+      <span className="sr-only">{text}</span>
+      {words.map((word, wi) => (
+        <span className="hero-headline-word" key={wi} aria-hidden="true">
+          {Array.from(word).map((ch, ci) => {
+            const idx = charIndex++
+            return (
+              <span className="hero-letter-mask" key={ci}>
+                <motion.span
+                  className="hero-letter"
+                  initial={false}
+                  animate={reducedMotion || active ? { y: '0%', opacity: 1 } : { y: '115%', opacity: 0 }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.78, ease: [0.19, 1, 0.22, 1], delay: active ? 0.12 + idx * 0.042 : 0 }
+                  }
+                >
+                  {ch}
+                </motion.span>
+              </span>
+            )
+          })}
+        </span>
+      ))}
+    </h1>
+  )
+}
+
 function DiscoverButton() {
   return (
     <button className="discover" onClick={() => scrollToChapter(1)}>
@@ -206,6 +242,7 @@ export default function Overlay({ ready }) {
 
       {/* 00 — Hero */}
       <section className="chapter hero" ref={set(0)} aria-label="Merry Christmas">
+        <HeroHeadline active={ready} />
         <div className="hero-left">
           <Reveal as="p" className="hero-copy" text="Bring your favourite people together." active={on(0)} delay={1.4} />
           <motion.p className="hero-tagline" initial={{ opacity: 0 }} animate={{ opacity: ready ? 1 : 0 }} transition={{ delay: 2.1, duration: 1 }}>
