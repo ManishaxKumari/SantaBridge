@@ -58,7 +58,7 @@ repositories selected through environment configuration. These features are impl
 | Authentication | Integrated; live browser E2E pending | Cognito SRP/email screens plus OIDC code + PKCE fallback; FastAPI validates access JWTs and profile routes verify the ID token. No SMS auth. |
 | Notifications | Not implemented | Recovery returns candidate participant IDs only |
 | Frontend | Implemented; browser QA pending | React/Vite event, auth, onboarding, address, and event privacy screens call real APIs |
-| Cloud deployment | Not configured | Cognito pool and SantaBridgeCore/SantaBridgePrivate tables exist in `ap-south-1`; Lambda, API Gateway, EventBridge, and Amplify remain future work |
+| Cloud deployment | Prepared, not deployed | SAM package, least-privilege runtime roles, Amplify SPA build/routing instructions, and idempotent EventBridge deadline milestones are prepared; existing Cognito and DynamoDB resources are reused |
 
 The frontend settings are in `frontend/.env.example`; copy it to
 `frontend/.env.local`. Set `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and
@@ -106,7 +106,7 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 | Frontend | React 19, Vite, Cognito SRP email/password screens and OIDC PKCE fallback | Static hosting and Amplify deployment |
 | Database | SantaBridgeCore and SantaBridgePrivate adapters for implemented domains; memory by default | DynamoDB Local supported; IAM/KMS hardening remains |
 | Authentication | Cognito email/password SRP and email verification/reset, OIDC code + PKCE, FastAPI JWT verification | Live browser-to-API E2E and production session policies need further validation |
-| Hosting / API | Local Uvicorn server | Amplify, API Gateway, and Lambda are proposed, not deployed |
+| Hosting / API | Local Uvicorn server | Lambda + API Gateway HTTP API and Amplify configuration are prepared in `template.yaml`, `amplify.yml`, and `docs/DEPLOYMENT.md`; no app resources have been deployed |
 
 ## Repository layout
 

@@ -1,86 +1,139 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  SantaBridge API: FastAPI on AWS Lambda behind an API Gateway HTTP API,
-  using the SantaBridgeCore DynamoDB table and Cognito access tokens.
-  Build with `sam build --use-container`, deploy with `sam deploy --guided`.
+  SantaBridge FastAPI on Lambda behind API Gateway HTTP API. This stack reuses
+  existing SantaBridgeCore, SantaBridgePrivate, and Cognito resources; it never
+  creates or replaces either DynamoDB table.
 
 Parameters:
   CognitoUserPoolId:
     Type: String
-    Description: Existing Cognito user pool ID (e.g. ap-south-1_XXXXXXXXX).
+    Description: Existing Cognito pool ID in ap-south-1.
     AllowedPattern: '[\w-]+_[0-9a-zA-Z]+'
   CognitoAppClientId:
     Type: String
-    Description: Public (no secret) app client ID the frontend signs in with.
+    Description: Existing public SPA app client ID (no client secret).
     MinLength: 1
-  TableName:
+  CoreTableName:
     Type: String
     Default: SantaBridgeCore
-    Description: DynamoDB table with string PK/SK keys.
-  CreateTable:
+  PrivateTableName:
     Type: String
-    Default: 'false'
-    AllowedValues: ['true', 'false']
-    Description: >
-      'false' uses an existing table named TableName (SantaBridgeCore already
-      exists in ap-south-1). 'true' creates it in this stack.
+    Default: SantaBridgePrivate
   AllowedOrigins:
     Type: CommaDelimitedList
-    Default: 'http://localhost:5173'
-    Description: >
-      Browser origins allowed to call the API, comma-separated, no trailing
-      slash. Add the Amplify URL, e.g. https://main.d123abc.amplifyapp.com
+    Description: Exact browser origins, no trailing slash or wildcard.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
 
-Conditions:
-  ShouldCreateTable: !Equals [!Ref CreateTable, 'true']
+Rules:
+  DeployInMumbai:
+    Assertions:
+      - Assert: !Equals [!Ref AWS::Region, ap-south-1]
+        AssertDescription: SantaBridge production resources are configured for ap-south-1.
 
 Globals:
   Function:
     Runtime: python3.12
     Architectures: [x86_64]
     MemorySize: 512
-    Timeout: 15
+    Timeout: 30
+    Environment:
+      Variables:
+        APP_ENV: production
+        APP_DEBUG: 'false'
+        STORAGE_BACKEND: dynamodb
+        DYNAMODB_TABLE_NAME: !Ref CoreTableName
+        DYNAMODB_PRIVATE_TABLE_NAME: !Ref PrivateTableName
+        COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
+        COGNITO_APP_CLIENT_ID: !Ref CognitoAppClientId
+        CORS_ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
 
 Resources:
-  CoreTable:
-    Type: AWS::DynamoDB::Table
-    Condition: ShouldCreateTable
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
+  DeadlineInvokeRole:
+    Type: AWS::IAM::Role
     Properties:
-      TableName: !Ref TableName
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - { AttributeName: PK, AttributeType: S }
-        - { AttributeName: SK, AttributeType: S }
-      KeySchema:
-        - { AttributeName: PK, KeyType: HASH }
-        - { AttributeName: SK, KeyType: RANGE }
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
+      Description: Allows EventBridge Scheduler to invoke only the deadline handler.
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/default
+      Policies:
+        - PolicyName: InvokeSantaBridgeDeadlineHandler
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt DeadlineFunction.Arn
+
+  DeadlineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: app.deadline_handler.handler
+      Description: Idempotently records an event join or wishlist deadline milestone.
+      Policies:
+        - Statement:
+            - Sid: ReadAndRecordDeadlineMilestones
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CoreTableName}
 
   ApiFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: backend/
       Handler: app.lambda_handler.handler
-      Description: SantaBridge FastAPI app
+      Description: SantaBridge FastAPI application.
       Environment:
         Variables:
-          APP_ENV: production
-          STORAGE_BACKEND: dynamodb
-          DYNAMODB_TABLE_NAME: !Ref TableName
-          COGNITO_USER_POOL_ID: !Ref CognitoUserPoolId
-          COGNITO_APP_CLIENT_ID: !Ref CognitoAppClientId
-          CORS_ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
-      # Least privilege: item reads/writes on this one table only. The
-      # Cognito calls the API makes are public-client calls and need no IAM.
+          DEADLINE_FUNCTION_ARN: !GetAtt DeadlineFunction.Arn
+          SCHEDULER_TARGET_ROLE_ARN: !GetAtt DeadlineInvokeRole.Arn
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref TableName
+        - Statement:
+            - Sid: SantaBridgeCoreDataAccess
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:BatchWriteItem
+                - dynamodb:TransactGetItems
+                - dynamodb:TransactWriteItems
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CoreTableName}
+            - Sid: SantaBridgePrivateDataAccess
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:TransactGetItems
+                - dynamodb:TransactWriteItems
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PrivateTableName}
+            - Sid: CreateOnlySantaBridgeDeadlineSchedules
+              Effect: Allow
+              Action: scheduler:CreateSchedule
+              Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/santabridge-*
+            - Sid: PassOnlyDeadlineTargetRole
+              Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt DeadlineInvokeRole.Arn
+              Condition:
+                StringEquals: { iam:PassedToService: scheduler.amazonaws.com }
       Events:
         Api:
           Type: HttpApi
@@ -98,24 +151,37 @@ Resources:
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      # $default stage: paths reach the app unprefixed (/api/v1/..., /health).
       StageName: $default
-      # CORS is answered by the app itself (exact origins from AllowedOrigins).
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowHeaders: [Authorization, Content-Type, X-Cognito-ID-Token]
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+        MaxAge: 600
       DefaultRouteSettings:
         ThrottlingBurstLimit: 50
         ThrottlingRateLimit: 25
 
-  ApiLogs:
+  ApiLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${ApiFunction}
-      RetentionInDays: 14
+      RetentionInDays: !Ref LogRetentionDays
+
+  DeadlineLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${DeadlineFunction}
+      RetentionInDays: !Ref LogRetentionDays
 
 Outputs:
   ApiUrl:
-    Description: Set this as VITE_API_BASE in Amplify (no trailing slash).
+    Description: Set VITE_API_BASE to this URL without a trailing slash.
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
-  FunctionName:
+  ApiFunctionName:
     Value: !Ref ApiFunction
-  TableName:
-    Value: !Ref TableName
+  DeadlineFunctionName:
+    Value: !Ref DeadlineFunction
+  CoreTableName:
+    Value: !Ref CoreTableName
+  PrivateTableName:
+    Value: !Ref PrivateTableName

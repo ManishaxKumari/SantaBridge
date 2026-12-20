@@ -17,6 +17,8 @@ ENV/
 *.egg-info/
 build/
 dist/
+.aws-sam/
+samconfig.toml
 
 # Local environment secrets (keep .env.example files trackable)
 .env

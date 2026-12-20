@@ -14,7 +14,8 @@ also verify the signed ID token for trusted email. Profile, saved addresses,
 event consent, and controlled contact/address APIs are implemented. The
 `SantaBridgePrivate` table is provisioned in `ap-south-1` and its repository
 path has live smoke coverage. A live browser-to-API run remains pending. Lambda,
-API Gateway, EventBridge, and Amplify hosting are not deployed.
+API Gateway, Lambda, EventBridge Scheduler, and Amplify hosting are prepared in
+the repository but are not deployed.
 
 See [Database Design](../DATABASE_DESIGN.md) for the proposed DynamoDB schema,
 access patterns, authorization details, transaction plan, and migration path;
@@ -87,7 +88,7 @@ and EventBridge do not share an atomic transaction.
 | Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client is configured for password first factor, email verification and recovery. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. SMS routes are disabled. Automated tests cover signed test JWTs; live SPA flow still needs end-to-end verification. |
 | User/contact profile and saved addresses | Implemented; live persistence verified | Mandatory full name/mobile onboarding, optional saved addresses, owner-only CRUD. Mobile is unverified; verified email comes from the Cognito ID token. |
 | Event privacy and address consent | Implemented; live repository verification complete | Independent phone/address consent defaults false. Consented phone is visible only to active event members; address is visible only to the current giver after reveal while consent/address version and membership remain valid. No organizer bypass. |
-| AWS deployment | Not implemented | Core DynamoDB and Cognito pool/client exist in `ap-south-1`; API hosting is not deployed. Lambda, API Gateway, EventBridge, Amplify hosting, and production IAM hardening remain future work. |
+| AWS deployment | Prepared, not deployed | `template.yaml` defines Lambda, API Gateway HTTP API, scoped IAM, EventBridge Scheduler, and log groups. Existing Core/Private tables and Cognito are parameters; the template creates no database or identity resources. Amplify build and SPA rewrite instructions are ready. |
 | Notifications | Not implemented | Recovery returns participant ID candidates only; no messages are sent. |
 
 ### Current routes and services
@@ -321,8 +322,8 @@ records.
 | AWS Lambda | Run API/service code and background consumers | Not configured |
 | DynamoDB | Core workflow table, conditional writes, future Streams | Core table provisioned in `ap-south-1`; Event/Participant/Draw adapters and live verification implemented. Private-data table and Streams not configured |
 | AWS KMS / IAM | Encryption and least-privilege access to PII and invitation HMAC secrets | Not configured |
-| Amazon EventBridge | Route committed notification/outbox events to consumers | Not configured |
-| AWS Amplify | Host the React web client | Frontend exists locally; Amplify hosting not configured |
+| Amazon EventBridge Scheduler | Record join/wishlist deadline milestones for newly created events | Handler and scheduler wiring implemented in source/SAM; not deployed. APIs still enforce deadlines synchronously. No notification or automatic draw is triggered. |
+| AWS Amplify | Host the React web client | Monorepo build file and SPA rewrite are prepared; hosting app not created |
 
 ## 10. Error handling, validation, and observability
 

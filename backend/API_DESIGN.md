@@ -174,7 +174,15 @@ Response `201`:
 ```
 
 Statuses: `201`, `400` invalid fields, `401` unauthenticated, `422` invalid
-deadline/budget combination, `429` rate limited.
+deadline/budget combination, `429` rate limited, `503` when configured AWS
+deadline schedules cannot be prepared (the event is not persisted in that
+case).
+
+In DynamoDB deployment, future join and wishlist deadlines also receive
+one-time EventBridge Scheduler entries. They record idempotent deadline
+milestones only; the APIs continue to enforce deadline timestamps directly,
+and the automation does not close the event or initiate a draw. In-memory
+development does not create AWS schedules.
 
 Authentication: required. Authorization: any authenticated user may create an
 event; `organizer_id` is derived from the token, never accepted from the body.

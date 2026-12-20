@@ -1,116 +1,196 @@
-# Deploying SantaBridge to AWS
+# AWS deployment preparation
 
-The production stack is:
+This repository is prepared for a deployment in `ap-south-1`. **Nothing in this
+change has been deployed.** The API stack reuses the existing Cognito pool and
+the existing `SantaBridgeCore` and `SantaBridgePrivate` tables. The SAM
+template does not declare DynamoDB table resources, so it cannot create or
+replace those tables.
 
-| Piece | Service | Defined in |
-| --- | --- | --- |
-| API | FastAPI on **AWS Lambda** behind an **API Gateway** HTTP API | `template.yaml` (AWS SAM) |
-| Data | **DynamoDB** table `SantaBridgeCore` (`PK`/`SK`, on-demand) | existing table, or `CreateTable=true` in `template.yaml` |
-| Sign-in | **Cognito** user pool + public SPA app client (managed login, PKCE) | existing pool |
-| Website | React SPA on **Amplify Hosting** | `amplify.yml`, `frontend/amplify-rewrites.json` |
+## Deployment shape
 
-Region throughout: `ap-south-1`.
-
-## 0. Tools (one time)
-
-Install the [AWS CLI](https://aws.amazon.com/cli/), the
-[AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html)
-and Docker Desktop (SAM builds the Lambda package inside a Linux container, so
-compiled packages such as `pydantic-core` match Lambda rather than Windows).
-Then sign in:
-
-```powershell
-aws configure sso
+```mermaid
+flowchart LR
+  Browser[React SPA on Amplify] -->|HTTPS + Cognito access token| HttpApi[API Gateway HTTP API]
+  HttpApi --> ApiLambda[FastAPI Lambda + Mangum]
+  ApiLambda --> Core[(Existing SantaBridgeCore)]
+  ApiLambda --> Private[(Existing SantaBridgePrivate)]
+  Cognito[Existing Cognito User Pool] -. JWT issuer .-> ApiLambda
+  ApiLambda --> Scheduler[EventBridge Scheduler]
+  Scheduler --> DeadlineLambda[Deadline milestone Lambda]
+  DeadlineLambda --> Core
 ```
 
-## 1. API: Lambda + API Gateway
+The FastAPI app verifies Cognito JWTs itself. API Gateway provides HTTPS,
+throttling, and CORS; JWT verification continues in the application so the
+current Cognito access-token `client_id` validation remains in force.
 
-From the repository root (the folder that holds `template.yaml`):
+## Runtime configuration
 
-```powershell
-sam build --use-container
-```
+SAM injects these settings into Lambda; credentials are provided by each
+Lambda execution role and are never configured in application environment
+variables.
 
-```powershell
-sam deploy --guided
-```
-
-Answer the prompts:
-
-| Prompt | Value |
+| Variable | Value |
 | --- | --- |
-| Stack name | `santabridge-api` |
-| Region | `ap-south-1` |
-| CognitoUserPoolId | your pool ID (same as `VITE_COGNITO_USER_POOL_ID`) |
-| CognitoAppClientId | your app client ID (same as `VITE_COGNITO_CLIENT_ID`) |
-| TableName | `SantaBridgeCore` |
-| CreateTable | `false` if the table already exists, else `true` |
-| AllowedOrigins | `http://localhost:5173` for now; you add the Amplify URL in step 3 |
-| Save arguments to samconfig.toml | `Y` |
+| `APP_ENV` | `production` |
+| `APP_DEBUG` | `false` |
+| `STORAGE_BACKEND` | `dynamodb` |
+| `DYNAMODB_TABLE_NAME` | `SantaBridgeCore` |
+| `DYNAMODB_PRIVATE_TABLE_NAME` | `SantaBridgePrivate` |
+| `COGNITO_USER_POOL_ID` | Existing pool ID in `ap-south-1` |
+| `COGNITO_APP_CLIENT_ID` | Existing public app client ID; no secret |
+| `CORS_ALLOWED_ORIGINS` | Exact comma-separated Amplify origins, no trailing slash |
+| `DEADLINE_FUNCTION_ARN` | Stack output/reference for deadline Lambda |
+| `SCHEDULER_TARGET_ROLE_ARN` | Stack role assumed by EventBridge Scheduler |
+| `AWS_REGION` | Supplied by Lambda runtime (`ap-south-1`) |
 
-When it finishes, copy the **ApiUrl** output, e.g.
-`https://abc123.execute-api.ap-south-1.amazonaws.com`. Check it:
+The frontend build uses `VITE_API_BASE`, `VITE_COGNITO_REGION`,
+`VITE_COGNITO_USER_POOL_ID`, `VITE_COGNITO_CLIENT_ID`,
+`VITE_COGNITO_DOMAIN`, `VITE_COGNITO_AUTHORITY`,
+`VITE_COGNITO_REDIRECT_URI`, and `VITE_COGNITO_LOGOUT_URI`. These are public
+configuration values, not secrets.
+Do not put AWS access keys, Cognito client secrets, or private API keys in
+Amplify frontend variables.
+
+## IAM permissions
+
+The exact runtime policies are in [`template.yaml`](../template.yaml). SAM
+creates the following roles:
+
+| Role | Required permissions |
+| --- | --- |
+| API Lambda execution role | `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, `BatchWriteItem`, `TransactGetItems`, and `TransactWriteItems` on `SantaBridgeCore`; the same except `BatchWriteItem` on `SantaBridgePrivate`; `scheduler:CreateSchedule` only for `default/santabridge-*`; `iam:PassRole` only for the deadline target role and only to `scheduler.amazonaws.com`; standard CloudWatch Logs writes |
+| Deadline Lambda execution role | `GetItem` and conditional `PutItem` on `SantaBridgeCore`; standard CloudWatch Logs writes |
+| EventBridge Scheduler target role | `lambda:InvokeFunction` on only the deadline Lambda; trust is limited to `scheduler.amazonaws.com` |
+
+There is no Cognito administration permission. JWT verification uses public
+JWKS; Cognito client authentication is performed by the SPA. No table scan,
+GSI, KMS administration, or wildcard DynamoDB permission is granted.
+
+The identity that deploys the CloudFormation stack needs a separate operator
+policy for CloudFormation, Lambda, API Gateway v2, IAM role/policy creation,
+EventBridge Scheduler, and CloudWatch Logs. That policy is account-specific and
+should be issued by the account administrator; do not grant the application
+runtime role deployment privileges.
+
+## EventBridge deadline behavior
+
+Newly created events schedule one-time UTC EventBridge Scheduler invocations
+for future join and wishlist deadlines, with Scheduler's minute-level timing
+and a one-minute grace after the deadline. The deadline Lambda validates the
+event ID, deadline kind, and exact stored deadline, then writes an
+`EVENT_DEADLINE_MILESTONE` row at `PK=EVENT#{event_id}` and
+`SK=DEADLINE#{JOIN|WISHLIST}` with an `attribute_not_exists(PK)` condition.
+Duplicate delivery returns `already_processed`; stale schedules and missing
+events do not create a marker. Completed schedules are deleted by Scheduler.
+Schedules are created before the event write. If a later event write fails,
+the orphan schedule safely no-ops when its deadline arrives and deletes itself
+after completion.
+
+This is intentionally an idempotent milestone hook, not an automatic event
+closure or draw. Join and wishlist APIs already enforce their deadlines on
+every request. The event must remain open after its join deadline so its
+organizer can generate a draw; changing event status at that deadline would
+break the current draw contract. No email/push notification or automatic draw
+is triggered. Existing events created before deployment do not receive
+schedules retroactively; their request-time deadline validation remains
+effective.
+
+## Prepare and deploy (not run as part of this change)
+
+Prerequisites: AWS CLI v2 with an active profile/session, AWS SAM CLI, Docker
+Desktop for a Linux-compatible build, and operator permission to create the
+stack resources.
+
+From a terminal at the repository root:
 
 ```powershell
-Invoke-RestMethod https://abc123.execute-api.ap-south-1.amazonaws.com/health
+python scripts/prepare_deployment.py
 ```
 
-The Lambda role can only read and write items in that one table. It needs no
-Cognito permissions: the API only verifies tokens (public signing keys) and
-calls Cognito's public sign-in operations.
+This validates and builds the SAM package only. It does not call AWS deployment
+APIs. After reviewing the change set and receiving explicit deployment
+approval, preview the intended parameters:
 
-## 2. Website: Amplify Hosting
+```powershell
+python scripts/deploy_sam.py `
+  --pool-id 'ap-south-1_your-existing-pool-id' `
+  --client-id 'your-existing-public-client-id' `
+  --allowed-origin 'https://main.example.amplifyapp.com' `
+  --expected-account-id '123456789012' `
+  --profile 'AnirbanBanerjee'
+```
 
-1. Push the repository to GitHub.
-2. Amplify console → **Create new app** → GitHub → pick the repo and branch.
-   Tick **My app is a monorepo** and enter `frontend`. Amplify picks up
-   `amplify.yml`.
-3. **Environment variables** (App settings): set every variable listed at the
-   top of `amplify.yml`. `VITE_API_BASE` is the ApiUrl from step 1, with no
-   trailing slash. The redirect and logout URIs are the Amplify URL with a
-   trailing slash, e.g. `https://main.d123abc.amplifyapp.com/`.
-4. **Rewrites and redirects**: add the rule from
-   `frontend/amplify-rewrites.json` (source pattern → `/index.html`, type
-   `200 (Rewrite)`), or from PowerShell:
+To start a deployment, a human must deliberately add `-Execute`:
 
-   ```powershell
-   aws amplify update-app --app-id <APP_ID> --region ap-south-1 --custom-rules file://frontend/amplify-rewrites.json
-   ```
+```powershell
+python scripts/deploy_sam.py `
+  --pool-id 'ap-south-1_your-existing-pool-id' `
+  --client-id 'your-existing-public-client-id' `
+  --allowed-origin 'https://main.example.amplifyapp.com' `
+  --expected-account-id '123456789012' `
+  --profile 'AnirbanBanerjee' `
+  --execute
+```
 
-   Without it, opening a link like `/events/evt_…` directly returns 404.
-5. Redeploy the branch so the variables are baked into the build.
+With `--execute`, the script first checks the active AWS account and verifies
+that both named DynamoDB tables exist with string `PK`/`SK` keys. The deploy
+identity therefore needs read-only `sts:GetCallerIdentity` and
+`dynamodb:DescribeTable` access for preflight, in addition to its
+CloudFormation/SAM deployment permissions. The script runs `sam deploy`
+without `--no-confirm-changeset`; review and
+confirm the proposed CloudFormation changes. It targets `ap-south-1`, names
+the existing tables explicitly, and uses `CAPABILITY_IAM` only for the
+stack-defined least-privilege roles. `sam deploy` may ask to create/use a SAM
+artifact bucket; that is an additional AWS resource and needs separate
+approval.
 
-## 3. Connect the pieces
+## AWS Console steps
 
-1. **Cognito** → your user pool → App client → **Login pages**: add the Amplify
-   URL (with trailing slash) to *Allowed callback URLs* and *Allowed sign-out
-   URLs*. Keep `http://localhost:5173/` for local development.
-2. **CORS**: redeploy the API with the Amplify origin allowed:
+### Cognito
 
-   ```powershell
-   sam deploy --parameter-overrides "AllowedOrigins=http://localhost:5173,https://main.d123abc.amplifyapp.com"
-   ```
+1. Open Cognito in **Asia Pacific (Mumbai), `ap-south-1`** and select the
+   existing user pool and app client.
+2. Add the final Amplify branch URL with trailing slash to both allowed callback
+   and sign-out URL lists. Keep localhost entries only if local development is
+   still needed.
+3. Keep the current email/password, email verification, and authorization-code
+   + PKCE configuration. The SPA client remains public and has no secret.
 
-   Origins are exact matches: scheme + host, no trailing slash, no wildcards.
+### API stack
 
-## 4. Smoke test
+1. Run the preparation script locally and inspect `.aws-sam/build/template.yaml`.
+2. Review the CloudFormation change set before execution. Confirm that it only
+   adds API Gateway/Lambda/Scheduler/IAM/logging resources and does not propose
+   modifying either DynamoDB table or the Cognito pool.
+3. Confirm all parameters use `ap-south-1`, `SantaBridgeCore`,
+   `SantaBridgePrivate`, the existing pool/client, and the production Amplify
+   origin. Reject any unexpected resource or table replacement.
+4. After approval and deployment, copy the `ApiUrl` output and test
+   `GET {ApiUrl}/health` and an authenticated route.
 
-Open the Amplify URL, sign in, create an event, open the invite link in a
-private window and join as a second account (a draw needs two people), add
-wishlists, draw, reveal, unwrap. After the reveal, each giver's gift card should
-show their recipient's wishlist.
+### Amplify Hosting
 
-## Local development against AWS
+1. In AWS Amplify, choose **Create new app → GitHub**, select the repository and
+   branch, and set the monorepo app root to `frontend`. The root `amplify.yml`
+   installs with `npm ci` and builds the SPA.
+2. Set the eight `VITE_*` values listed above. Use the deployed `ApiUrl` as
+   `VITE_API_BASE` without a trailing slash. Set redirect and logout URIs to
+   the Amplify branch URL with trailing slashes.
+3. Add the exact Amplify origin to Cognito callback/logout URLs and to the
+   `AllowedOrigins` deployment parameter; no wildcard origin is accepted.
+4. Under **Hosting → Rewrites and redirects**, add the JSON rule from
+   [`frontend/amplify-rewrites.json`](../frontend/amplify-rewrites.json) as a
+   `200 (Rewrite)` to `/index.html`, so direct SPA routes resolve after reload.
+5. Deploy the branch, then verify sign-in, profile/address calls, event
+   creation, invitation join, wishlist, draw, reveal, and assignment access.
 
-`backend/.env` (git-ignored) is loaded by `uvicorn --env-file backend/.env`.
-To use the real table locally, add `STORAGE_BACKEND=dynamodb` and make sure your
-AWS CLI session can reach the table. Keep secrets out of `backend/.env`: the
-SAM build packages the `backend/` folder.
+## Verification and limitations
 
-## Costs
-
-Everything is pay-per-use: Lambda, HTTP API and on-demand DynamoDB cost
-close to nothing at hackathon traffic; Amplify Hosting charges per build minute
-and GB served; Cognito is free for the first 10,000 monthly active users on the
-Lite tier. Delete the stack with `sam delete` when you're done (the table is
-kept: `DeletionPolicy: Retain`).
+Preparation/build and local automated tests can be run before deployment.
+Live API Gateway, Lambda, Scheduler, and Amplify verification requires an
+approved deployment and was not performed by this preparation task. A
+successful local build is not evidence of production readiness. Deadline
+schedule creation is per new event; failures surface during event creation
+rather than silently returning a created event without schedules. The
+milestone handler does not send notifications, close an event, or run a draw.

@@ -12,7 +12,7 @@ refer to code currently present, not the original project vision.
 | 5. Database and persistence | **In Progress** | Core and Private tables both provisioned in `ap-south-1`; profile/address/privacy adapters use SantaBridgePrivate and uniquely tagged live smoke verification passed. In-memory adapters remain. IAM least privilege, audit history, retention, backups, and deployment are pending | Phase 4 contracts; AWS credentials and table access |
 | 6. Authentication and security | **In Progress** | Custom email/password SRP, email verification and reset screens use existing Cognito pool; OAuth authorization-code + PKCE and FastAPI JWT validation are integrated. Live browser-to-API run, IAM review, and consent audit are pending | Phases 4-5; Cognito configuration |
 | 7. Frontend integration | **In Progress** | React screens cover auth, mandatory name/mobile onboarding, saved addresses, event-specific consent, member contact, current-giver delivery address, and flexible wishlist entry (title-only, optional details/prices, specific Amazon.in link, budget-filtered search). Live browser E2E and visual QA across devices remain. Amazon catalog selection awaits eligible Creators API access | Phase 4 contracts; Phase 6 identity |
-| 8. Testing and deployment | **In Progress** for unit/API tests and production build; **Not Started** for live browser E2E, security review, and deployment | Full backend and frontend suites pass; production build passes with a large pre-existing 3D landing-page chunk warning. No application deployment or production monitoring | Phases 4-7 |
+| 8. Testing and deployment | **In Progress** | Lambda/Mangum, API Gateway HTTP API, scoped IAM, EventBridge deadline milestone handler, Amplify monorepo build and SPA routing are prepared. Local tests/build pass; live browser E2E, security review and deployment remain pending | Phases 4-7 and explicit deployment approval |
 
 ## Phase 1 — Core matching engine — Completed
 
@@ -193,12 +193,15 @@ membership query support.
 
 ## Phase 8 - Testing and deployment - In Progress for unit/API tests and frontend build; live E2E/security/deployment pending
 
-**Evidence:** backend full suite: 170 tests passed. Frontend suite: 12 tests
+**Evidence:** backend full suite: 184 tests passed. Frontend suite: 20 tests
 passed. Production Vite build succeeded and reports a large 3D landing-page
 chunk. Cognito/JWT and private repository tests include local or mocked paths;
 live AWS private-data smoke verification is separate. Live browser registration
-and password reset still need interactive mailbox testing.
-There is no cloud deployment, monitoring, or production security review.
+and password reset still need interactive mailbox testing. Deployment scripts,
+SAM template, and Amplify instructions are prepared but have not been deployed.
+There is no cloud deployment, monitoring, or production security review. The
+SAM and Amplify deployment preparation is documented in
+[DEPLOYMENT.md](DEPLOYMENT.md); it has not been deployed.
 
 **Remaining:** sign in through the local SPA and confirm `/api/v1/auth/me`, test
 token refresh/logout and protected event operations, add browser E2E coverage,
@@ -213,7 +216,7 @@ out of logs and screenshots.
 2. Complete interactive Cognito browser checks for signup, verification, password recovery, login, logout, and profile onboarding.
 3. Add multi-process and fault-injection tests for address/privacy races and draw recovery.
 4. Define PII retention/deletion and consent-audit policies; implement audit history if required.
-5. Harden IAM/KMS, backups, monitoring, API deployment, and production CORS before real-user onboarding.
+5. Review the generated SAM change set, approve deployment, then verify API Gateway/Lambda, deadline schedules, Cognito redirects, Amplify routing, alarms, backup posture, and production CORS before real-user onboarding.
 
 ## Known technical limitations
 

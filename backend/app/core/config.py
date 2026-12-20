@@ -24,6 +24,8 @@ class Settings:
     dynamodb_endpoint_url: str | None = None
     dynamodb_table_name: str = "SantaBridgeCore"
     dynamodb_private_table_name: str = "SantaBridgePrivate"
+    deadline_function_arn: str | None = None
+    scheduler_target_role_arn: str | None = None
     cognito_user_pool_id: str | None = None
     cognito_app_client_id: str | None = None
     # Browser origins allowed to call the API (the Amplify site in production).
@@ -44,6 +46,8 @@ def get_settings() -> Settings:
         dynamodb_endpoint_url=os.getenv("DYNAMODB_ENDPOINT_URL") or None,
         dynamodb_table_name=os.getenv("DYNAMODB_TABLE_NAME", "SantaBridgeCore"),
         dynamodb_private_table_name=os.getenv("DYNAMODB_PRIVATE_TABLE_NAME", "SantaBridgePrivate"),
+        deadline_function_arn=os.getenv("DEADLINE_FUNCTION_ARN") or None,
+        scheduler_target_role_arn=os.getenv("SCHEDULER_TARGET_ROLE_ARN") or None,
         cognito_user_pool_id=os.getenv("COGNITO_USER_POOL_ID") or None,
         cognito_app_client_id=os.getenv("COGNITO_APP_CLIENT_ID") or None,
         cors_allowed_origins=tuple(

@@ -9,7 +9,7 @@ from app.api.dependencies import (
 from app.repositories.participant_repository import ParticipantRepository
 from app.schemas.events import EventCreate, EventInvitePreview, EventResponse
 from app.schemas.invitations import MyEventsResponse
-from app.services.event_service import EventNotFoundError, EventService
+from app.services.event_service import DeadlineSchedulingError, EventNotFoundError, EventService
 from app.services.membership_service import MembershipService
 
 router = APIRouter(prefix="/events", tags=["events"])
@@ -51,7 +51,13 @@ def create_event(
     service: EventService = Depends(get_event_service),
     organizer_id: str = Depends(get_current_user_id),
 ) -> EventResponse:
-    return service.create_event(request, organizer_id)
+    try:
+        return service.create_event(request, organizer_id)
+    except DeadlineSchedulingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Event deadline scheduling is temporarily unavailable. Please retry.",
+        ) from exc
 
 
 @router.get("/{event_id}", response_model=EventResponse)

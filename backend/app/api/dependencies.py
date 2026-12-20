@@ -51,6 +51,8 @@ from app.services.draw_service import DrawService
 from app.services.withdrawal_service import WithdrawalService
 from app.services.membership_service import InvitationService, MembershipService
 from app.services.private_service import PrivateService
+from app.services.deadline_scheduler import DeadlineScheduler
+import boto3
 from app.core.auth import (
     CognitoAuthService, CognitoConfigurationError, CognitoPrincipal,
     get_current_principal,
@@ -131,7 +133,15 @@ def get_private_repository() -> PrivateRepository:
 
 
 def get_event_service(repository: EventRepository = Depends(get_event_repository)) -> EventService:
-    return EventService(repository)
+    settings = get_settings()
+    scheduler = None
+    if settings.storage_backend == "dynamodb" and settings.deadline_function_arn and settings.scheduler_target_role_arn:
+        scheduler = DeadlineScheduler(
+            boto3.client("scheduler", region_name=settings.aws_region),
+            settings.deadline_function_arn,
+            settings.scheduler_target_role_arn,
+        )
+    return EventService(repository, scheduler)
 
 
 def get_participant_service(

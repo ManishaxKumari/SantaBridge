@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from app.api.dependencies import get_event_repository
 from app.main import app
 from app.repositories.event_repository import InMemoryEventRepository
+from app.api.dependencies import get_event_service
+from app.services.event_service import EventService
 
 
 @pytest.fixture
@@ -111,3 +113,20 @@ def test_invite_preview_for_unknown_event_returns_404(client):
     response = client.get("/api/v1/events/evt_missing/invite")
 
     assert response.status_code == 404
+
+
+def test_event_is_not_persisted_if_deadline_schedule_cannot_be_created():
+    repository = InMemoryEventRepository()
+
+    class FailingScheduler:
+        def schedule_event(self, _event):
+            raise RuntimeError("scheduler unavailable")
+
+    app.dependency_overrides[get_event_service] = lambda: EventService(repository, FailingScheduler())
+    try:
+        with TestClient(app) as test_client:
+            response = test_client.post("/api/v1/events", json=valid_payload())
+        assert response.status_code == 503
+        assert repository.list_by_organizer("local-organizer") == []
+    finally:
+        app.dependency_overrides.clear()
