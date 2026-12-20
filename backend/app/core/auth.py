@@ -1,4 +1,4 @@
-"""Cognito passwordless flows and verification of Cognito access tokens."""
+"""Cognito user-attribute operations and access-token verification."""
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -113,25 +113,22 @@ def safe_cognito_error(error: ClientError) -> CognitoOperationError:
     """Translate AWS errors without returning provider details or secrets."""
     code = error.response.get("Error", {}).get("Code", "")
     public_messages = {
-        "UsernameExistsException": "An account already exists for this phone number.",
+        "UsernameExistsException": "An account already exists for this sign-in address.",
         "CodeMismatchException": "The verification code is invalid.",
         "ExpiredCodeException": "The verification code has expired.",
-        "UserNotFoundException": "The phone number or verification code is invalid.",
-        "NotAuthorizedException": "The phone number or verification code is invalid.",
+        "UserNotFoundException": "The account or verification code is invalid.",
+        "NotAuthorizedException": "The account or verification code is invalid.",
         "InvalidParameterException": "The request is not valid for this account.",
         "TooManyRequestsException": "Too many attempts. Try again later.",
         "LimitExceededException": "Too many attempts. Try again later.",
-        "CodeDeliveryFailureException": "The verification message could not be delivered.",
-        "InvalidSmsRoleAccessPolicyException": "Cognito SMS delivery is not configured.",
-        "InvalidSmsRoleTrustRelationshipException": "Cognito SMS delivery is not configured.",
+        "CodeDeliveryFailureException": "The verification email could not be delivered.",
         "UserLambdaValidationException": "The requested account change was rejected.",
     }
     status_code = 400
     if code in {"TooManyRequestsException", "LimitExceededException"}:
         status_code = 429
     elif code in {
-        "CodeDeliveryFailureException", "InvalidSmsRoleAccessPolicyException",
-        "InvalidSmsRoleTrustRelationshipException",
+        "CodeDeliveryFailureException",
     }:
         status_code = 503
     return CognitoOperationError(
@@ -140,77 +137,11 @@ def safe_cognito_error(error: ClientError) -> CognitoOperationError:
 
 
 class CognitoAuthService:
-    """Adapter around Cognito's phone OTP and verified-email operations."""
+    """Adapter around Cognito verified-email operations."""
 
     def __init__(self, client=None) -> None:
         self._pool_id, self._client_id, _ = _cognito_config()
         self._client = client or cognito_client()
-
-    def register_phone(self, phone_number: str, name: str) -> dict[str, object]:
-        try:
-            response = self._client.sign_up(
-                ClientId=self._client_id,
-                Username=phone_number,
-                UserAttributes=[
-                    {"Name": "phone_number", "Value": phone_number},
-                    {"Name": "name", "Value": name},
-                ],
-            )
-        except ClientError as exc:
-            raise safe_cognito_error(exc) from exc
-        delivery = response.get("CodeDeliveryDetails", {})
-        return {
-            "user_sub": response.get("UserSub"),
-            "confirmation_required": not bool(response.get("UserConfirmed")),
-            "delivery_medium": delivery.get("DeliveryMedium"),
-            "destination": delivery.get("Destination"),
-        }
-
-    def confirm_registration(self, phone_number: str, code: str) -> None:
-        try:
-            self._client.confirm_sign_up(
-                ClientId=self._client_id, Username=phone_number, ConfirmationCode=code
-            )
-        except ClientError as exc:
-            raise safe_cognito_error(exc) from exc
-
-    def request_login_code(self, phone_number: str) -> dict[str, object]:
-        try:
-            response = self._client.initiate_auth(
-                ClientId=self._client_id,
-                AuthFlow="USER_AUTH",
-                AuthParameters={
-                    "USERNAME": phone_number,
-                    "PREFERRED_CHALLENGE": "SMS_OTP",
-                },
-            )
-        except ClientError as exc:
-            raise safe_cognito_error(exc) from exc
-        challenge = response.get("ChallengeName")
-        if challenge != "SMS_OTP" or not response.get("Session"):
-            raise CognitoOperationError("Phone OTP login is not available for this account.")
-        return {"challenge": "SMS_OTP", "session": response["Session"]}
-
-    def verify_login_code(self, phone_number: str, session: str, code: str) -> dict[str, object]:
-        try:
-            response = self._client.respond_to_auth_challenge(
-                ClientId=self._client_id,
-                ChallengeName="SMS_OTP",
-                Session=session,
-                ChallengeResponses={"USERNAME": phone_number, "SMS_OTP_CODE": code},
-            )
-        except ClientError as exc:
-            raise safe_cognito_error(exc) from exc
-        result = response.get("AuthenticationResult")
-        if not result or not result.get("AccessToken") or not result.get("IdToken"):
-            raise CognitoOperationError("Phone OTP verification did not complete login.")
-        return {
-            "access_token": result["AccessToken"],
-            "id_token": result["IdToken"],
-            "refresh_token": result.get("RefreshToken"),
-            "token_type": result.get("TokenType", "Bearer"),
-            "expires_in": result.get("ExpiresIn", 3600),
-        }
 
     def add_email_and_get_delivery(self, access_token: str, email: str) -> dict[str, object]:
         try:

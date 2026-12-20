@@ -47,7 +47,7 @@ repositories selected through environment configuration. These features are impl
 | HTTP API | Implemented for the features above | FastAPI and Pydantic |
 | Tests | Implemented | Pytest: matching, recovery, and API tests |
 | Storage | Partial persistence | Events, Participants, Draws, Wishlists, and Settings support in-memory or DynamoDB |
-| Authentication | Integrated; live browser E2E pending | React uses Cognito managed login with email OTP through OIDC authorization code + PKCE. FastAPI validates access-token signatures and derives identity from verified `sub`. Existing SMS OTP backend endpoints remain available. |
+| Authentication | Integrated; live browser E2E pending | React uses Cognito managed login with email/password through OIDC authorization code + PKCE. Signup, email verification, and password recovery are handled by Cognito. FastAPI validates access-token signatures and derives identity from verified `sub`. Backend SMS authentication endpoints are disabled. |
 | Notifications | Not implemented | Recovery returns candidate participant IDs only |
 | Frontend | Implemented | React/Vite event UI; Cognito login and bearer-token API calls are wired |
 | Cloud deployment | Not configured | Cognito pool and Core DynamoDB table exist in `ap-south-1`; Lambda, API Gateway, EventBridge, and Amplify deployment remain future work |
@@ -55,9 +55,11 @@ repositories selected through environment configuration. These features are impl
 The frontend settings are in `frontend/.env.example`; copy it to
 `frontend/.env.local`. Set `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and
 `AWS_REGION` in the backend terminal before starting FastAPI. Cognito managed
-login handles email OTP; FastAPI accepts only verified access tokens. The owner
-has confirmed managed email OTP works, while a complete browser-to-live-token
-E2E through this app remains to be run. See the [API design](backend/API_DESIGN.md)
+login handles email/password sign-in, registration, email verification, and
+password recovery; FastAPI accepts only verified access tokens. The pool is
+configured with password as its only first-auth factor, email-only verification,
+and email-only account recovery. A complete browser-to-live-token E2E through
+this app remains to be run. See the [API design](backend/API_DESIGN.md)
 and [roadmap](docs/ROADMAP.md).
 
 Development events created with hand-entered IDs are not automatically linked
@@ -94,7 +96,7 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 | Matching | Python package, Hungarian weighted matching | Performance evaluation as scale requirements become known |
 | Frontend | React 19, Vite, Cognito OIDC login | Static hosting and Amplify deployment |
 | Database | DynamoDB adapters for Events/Participants/Draws/Wishlists/Settings; memory by default | DynamoDB Local supported; AWS DynamoDB can be configured |
-| Authentication | Cognito managed login, email OTP, OIDC code + PKCE; FastAPI access-token verification | Phone OTP UI and production session policies need further E2E validation |
+| Authentication | Cognito managed login, email/password, OIDC code + PKCE; FastAPI access-token verification | Live browser-to-API E2E and production session policies need further validation |
 | Hosting / API | Local Uvicorn server | Amplify, API Gateway, and Lambda are proposed, not deployed |
 
 ## Repository layout
@@ -154,11 +156,12 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173/`, choose **Sign in**, and enter the email OTP on
-Cognito's hosted page. The SPA exchanges the code with PKCE and sends the
+Open `http://localhost:5173/`, choose **Sign in**, and use the email/password
+form on Cognito's hosted page. Signup, email verification, and forgot-password
+are available there. The SPA exchanges the code with PKCE and sends the
 access token to FastAPI. The app client must allow the localhost callback and
 logout URL. After sign-in, the footer confirms whether FastAPI verified the
-session through `GET /api/v1/auth/me`. Never paste OTPs or tokens into chat or
+session through `GET /api/v1/auth/me`. Never paste verification codes or tokens into chat or
 logs.
 
 ### Use DynamoDB Local

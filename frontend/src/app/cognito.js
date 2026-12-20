@@ -12,7 +12,7 @@ export const cognitoUserManager = new UserManager({
   redirect_uri: import.meta.env.VITE_COGNITO_REDIRECT_URI ?? window.location.origin + '/',
   post_logout_redirect_uri: import.meta.env.VITE_COGNITO_LOGOUT_URI ?? window.location.origin + '/',
   response_type: 'code',
-  scope: 'openid email phone',
+  scope: 'openid email profile',
   // Cognito SPA clients must be public clients. oidc-client-ts creates and
   // validates a PKCE verifier/challenge for the authorization-code flow.
   userStore: new WebStorageStateStore({ store: window.sessionStorage }),

@@ -16,24 +16,6 @@ class FakeCognito:
     def __init__(self):
         self.calls = []
 
-    def sign_up(self, **kwargs):
-        self.calls.append(("sign_up", kwargs))
-        return {"UserSub": "sub-1", "UserConfirmed": False,
-                "CodeDeliveryDetails": {"DeliveryMedium": "SMS", "Destination": "+91*****1234"}}
-
-    def confirm_sign_up(self, **kwargs):
-        self.calls.append(("confirm_sign_up", kwargs))
-        return {}
-
-    def initiate_auth(self, **kwargs):
-        self.calls.append(("initiate_auth", kwargs))
-        return {"ChallengeName": "SMS_OTP", "Session": "private-session-value"}
-
-    def respond_to_auth_challenge(self, **kwargs):
-        self.calls.append(("respond_to_auth_challenge", kwargs))
-        return {"AuthenticationResult": {"AccessToken": "access-secret", "IdToken": "id-secret",
-                "RefreshToken": "refresh-secret", "ExpiresIn": 3600}}
-
     def update_user_attributes(self, **kwargs):
         self.calls.append(("update_user_attributes", kwargs))
         return {"CodeDeliveryDetails": {"DeliveryMedium": "EMAIL", "Destination": "a***@example.com"}}
@@ -57,38 +39,18 @@ def auth_service(monkeypatch):
     get_settings.cache_clear()
 
 
-def test_phone_registration_and_confirmation(auth_service):
+def test_obsolete_phone_registration_and_login_routes_are_disabled(auth_service):
     with TestClient(app) as client:
-        response = client.post("/api/v1/auth/register/phone", json={
-            "phone_number": "+919876543210", "name": "Asha"
-        })
-        assert response.status_code == 202
-        assert response.json() == {
-            "confirmation_required": True,
-            "delivery_medium": "SMS",
-            "destination": "+91*****1234",
-        }
-        assert "code" not in response.text.lower()
-        confirm = client.post("/api/v1/auth/register/phone/confirm", json={
-            "phone_number": "+919876543210", "code": "123456"
-        })
-        assert confirm.status_code == 200
-    assert "Password" not in auth_service.calls[0][1]
-    assert auth_service.calls[0][1]["UserAttributes"][0]["Value"] == "+919876543210"
-
-
-def test_phone_login_uses_sms_otp_and_returns_tokens(auth_service):
-    with TestClient(app) as client:
-        started = client.post("/api/v1/auth/login/phone", json={"phone_number": "+919876543210"})
-        assert started.status_code == 202
-        assert started.json()["challenge"] == "SMS_OTP"
-        completed = client.post("/api/v1/auth/login/phone/verify", json={
-            "phone_number": "+919876543210", "session": started.json()["session"], "code": "654321"
-        })
-        assert completed.status_code == 200
-        assert completed.json()["access_token"] == "access-secret"
-    assert auth_service.calls[0][1]["AuthFlow"] == "USER_AUTH"
-    assert auth_service.calls[0][1]["AuthParameters"]["PREFERRED_CHALLENGE"] == "SMS_OTP"
+        paths = (
+            "/api/v1/auth/register/phone",
+            "/api/v1/auth/register/phone/confirm",
+            "/api/v1/auth/login/phone",
+            "/api/v1/auth/login/phone/verify",
+        )
+        for path in paths:
+            response = client.post(path, json={})
+            assert response.status_code == 404
+    assert auth_service.calls == []
 
 
 def test_email_addition_requires_verified_access_context(auth_service):

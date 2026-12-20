@@ -8,7 +8,7 @@ are also implemented. Events, Participants, Invitations, Draws, Assignments, rev
 recovery metadata, Wishlists, Preferences, and Restrictions can use DynamoDB
 repositories. Draw-time settings are also captured in the draw version for
 recovery. The existing Cognito User Pool and app client are configured in
-`ap-south-1`; the SPA uses OIDC authorization code + PKCE for managed email OTP,
+`ap-south-1`; the SPA uses OIDC authorization code + PKCE for managed email/password sign-in,
 and FastAPI verifies Cognito access JWTs. A full live SPA-to-API check remains
 pending. Notification delivery is not implemented. The `SantaBridgeCore` table is
 provisioned in `ap-south-1`; API hosting and other AWS integrations are not deployed.
@@ -64,10 +64,12 @@ version record so recovery retains those rules.
 ## 1A. Cognito authentication (frontend OIDC and backend verification)
 
 The existing Cognito User Pool is `ap-south-1_Iba53vHv3` in `ap-south-1` and
-the SPA app client is `6htvh13alk1fjbsdi0utrdf80r`. The owner has confirmed that
-managed login delivers an email OTP and redirects to the registered localhost
-callback. Email OTP entry and verification happen on Cognito's managed login
-page; SantaBridge does not receive or log the OTP.
+the SPA app client is `6htvh13alk1fjbsdi0utrdf80r`. The current pool settings
+were live-verified: `PASSWORD` is the only first-auth factor, email is the only
+auto-verified attribute, and verified email is the only account-recovery
+method. Cognito managed login owns signup, email verification, password login,
+and password recovery. Passwords and verification codes do not pass through
+SantaBridge APIs.
 
 The React SPA uses OIDC authorization code grant with PKCE. The OIDC library
 creates a verifier/challenge pair, exchanges the returned code using the
@@ -79,18 +81,20 @@ app-client ID, then services use the verified `sub`.
 
 | Method and URL | Purpose | Request | Response |
 |---|---|---|---|
-| Cognito managed login `/oauth2/authorize` | Sign in through email OTP in the browser | OIDC authorization-code request with PKCE, `openid email phone` scopes | Redirect to `http://localhost:5173/` with a one-time authorization code; the SPA completes the code exchange |
+| Cognito managed login `/oauth2/authorize` | Sign in with email and password, or choose signup/password recovery | OIDC authorization-code request with PKCE, `openid email profile` scopes | Redirect to `http://localhost:5173/` with a one-time authorization code; the SPA completes the code exchange |
+| Cognito managed signup / forgot-password | Register with email and password, verify email, or recover a password | Entered only on the Cognito-hosted page | Cognito emails a verification or reset code; no SantaBridge API receives the password or code |
 | GET `/api/v1/auth/me` | Verify bearer token and return minimal identity | Bearer access token; no JSON body | `{ "sub": "verified-cognito-sub" }` |
-| POST `/api/v1/auth/register/phone` | Start registration | `{ "phone_number": "+919876543210", "name": "Asha" }` | 202 with confirmation requirement and masked delivery destination |
-| POST `/api/v1/auth/register/phone/confirm` | Confirm phone ownership | `{ "phone_number": "+919876543210", "code": "123456" }` | Confirmation message |
-| POST `/api/v1/auth/login/phone` | Send login OTP | `{ "phone_number": "+919876543210" }` | 202 with `SMS_OTP` challenge and Cognito session |
-| POST `/api/v1/auth/login/phone/verify` | Complete OTP login | Phone, `session`, and `code` | Access/ID tokens, optional refresh token, expiry |
-| POST `/api/v1/auth/me/email` | Add email after phone login | `{ "email": "asha@example.com" }` | 202 verification-requested message |
-| POST `/api/v1/auth/me/email/verify` | Confirm email ownership | `{ "code": "123456" }` | Verification message |
+| POST `/api/v1/auth/me/email` | Change signed-in user's email and request verification | `{ "email": "asha@example.com" }` | 202 verification-requested message |
+| POST `/api/v1/auth/me/email/verify` | Confirm the updated email | `{ "code": "123456" }` | Verification message |
 
-The phone registration/login endpoints are public; email-management and
-`/auth/me` endpoints require a valid access token. E.164 phone formatting and
-OTP code shape are validated. Existing
+The existing pool retains both `email` and `phone_number` as immutable
+username attributes; only the first-auth factor is password. SMS OTP routes
+are disabled, but Cognito may still accept a phone identifier with a password.
+Changing to an email-only identifier requires a new pool and user migration.
+There are no backend SMS registration or login endpoints. Registration,
+password login, verification, recovery, and logout are handled by Cognito
+managed login and OIDC. Email-management and `/auth/me` endpoints require a
+valid access token. Existing
 optional `user_id` request properties remain only for transition compatibility;
 routes replace them with the verified `sub` before calling business services.
 For protected business operations, event reads and rosters require an active
@@ -104,8 +108,9 @@ allow authorization-code grant and the localhost callback/logout URL. It must
 be a public SPA client with no client secret; confirm this in the Cognito
 console before relying on browser code exchange. If it has a secret, do not
 expose or paste it; configure a public app client for the SPA. The owner reports
-successful live managed email OTP, but this repository has not completed a full
-browser login followed by a live bearer-token request to `/api/v1/auth/me`.
+the owner has confirmed live Cognito email delivery and browser redirect, but
+this repository has not completed a full local SPA login followed by a live
+bearer-token request to `/api/v1/auth/me`.
 JWT signature and claim checks have automated signed-token tests. See
 [ROADMAP](../docs/ROADMAP.md).
 
@@ -1087,17 +1092,18 @@ count. Memory mode does not provide multi-process or restart guarantees.
 ## 6A. Proposed user profile and sharing APIs (not implemented)
 
 The endpoints in this section are future contracts for the expanded gifting
-platform. They do not change the currently implemented API contracts. The
-phone OTP API, managed email OTP login, and JWT identity plumbing are
-implemented. Optional legacy `user_id` fields on
+platform. They do not change the currently implemented API contracts. Managed
+email/password login and JWT identity plumbing are implemented; backend SMS
+authentication routes are disabled. Optional legacy `user_id` fields on
 existing request schemas are ignored as identity inputs. Future services must
 continue to derive identity only from a verified Cognito JWT `sub`.
 
 ### Registration and profile
 
-Amazon Cognito owns registration, credential handling, OTP delivery/verification
-for mobile, and optional email verification. The client uses Cognito SDK/hosted
-flows; SantaBridge must not accept or store OTP values. Cognito `sub` maps to
+Amazon Cognito owns email/password registration, credential handling, email
+verification, and email-based password recovery. The client uses Cognito-hosted
+flows; SantaBridge must not accept or store passwords or OTP values. Phone
+numbers are not currently stored as application profile data. Cognito `sub` maps to
 one internal `user_id`. Store only necessary profile fields. Phone and email
 are private, encrypted contact attributes and are never returned in event roster
 or assignment responses by default.

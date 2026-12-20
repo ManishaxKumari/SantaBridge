@@ -10,7 +10,7 @@ refer to code currently present, not the original project vision.
 | 3. Dropout recovery | **Completed** | Three pure flows, version/count/affected metadata, recovery tests | Phases 1–2 |
 | 4. Backend development | **In Progress** | Health, event/participant, My Events, invitation create/list/resolve/join/revoke, wishlist, preference/restriction, draw, reveal, own-assignment, and recovery APIs are implemented; address/privacy APIs remain | Phases 1-3 |
 | 5. Database and persistence | **In Progress: Events/Participants/Invitations/Draws/Wishlists/Settings implemented** | Organizer/member indexes, conditional backfill, and DynamoDB invitation counters implemented. Live smoke verification passed in `ap-south-1` on 2026-12-20, including My Events role merging and invitation resolve/revocation/rate limits. Read-only backfill preview found zero event rows, zero participant rows, and zero missing indexes, so no writes were applied | Phase 4 contracts; remaining privacy/address persistence and production hardening |
-| 6. Authentication, security, notifications | **In Progress** | Cognito verified `sub` scopes My Events and invitation ownership. Existing pool/client supports managed email OTP. React OIDC code + PKCE and FastAPI access-token verification are integrated; backend SMS OTP endpoints remain. Full live browser E2E is pending. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
+| 6. Authentication, security, notifications | **In Progress** | Cognito verified `sub` scopes My Events and invitation ownership. Existing pool is configured for PASSWORD as the only first-auth factor, email-only verification and email-only recovery. React OIDC code + PKCE and FastAPI access-token verification are integrated; SMS routes are disabled. Live app E2E and security review remain. Consent/address and notifications remain unimplemented | Phases 4-5; Cognito configuration |
 | 7. Frontend integration | **In Progress** | React/Vite My Events and invitation flows use authenticated API requests. Invitation metadata reloads from the backend; raw codes remain memory-only and creation is user-triggered. Frontend integration tests cover loading, explicit creation, and revocation. Remaining: browser end-to-end checks and polished auth states | Phase 4 contract; Phase 6 identity |
 | 8. Testing and deployment | **In Progress** for unit/API tests and frontend build; **Not Started** for full live E2E, security review, and deployment | Backend tests and frontend build cover local integration; no cloud deployment, monitoring, or production hardening | Phases 4-7 |
 
@@ -80,8 +80,8 @@ draw records, marks versions superseded, advances event state/version, excludes
 withdrawn participants, and returns safe change and notification-candidate IDs.
 Repeated post-draw requests replay stored metadata instead of making another
 draw. Protected routes require Cognito access tokens and use verified `sub`
-identity; health and phone-auth entry points are public. Email-management routes
-are protected. Event, participant, invitation, draw, wishlist, and settings
+identity; health and Cognito managed sign-in entry points are outside the API.
+Email-management routes are protected. Event, participant, invitation, draw, wishlist, and settings
 repositories can use DynamoDB or their in-memory adapters. My Events merges
 direct `USER#{sub}` membership and organizer indexes without a client identity
 selector. Invitation endpoints enforce fixed-window subject limits.
@@ -142,19 +142,27 @@ matching/recovery services; other domains depend on their own persistence milest
 
 ## Phase 6 - Authentication, security, and notifications - In Progress
 
-**Evidence:** The existing Cognito pool/client in `ap-south-1` supports managed
-login and email OTP; the owner verified actual email delivery and a login
-redirect. The React SPA uses OIDC authorization code + PKCE and keeps its
+**Evidence:** The existing Cognito pool/client in `ap-south-1` is configured
+for password-only first authentication, email-only verification, and email-only
+password recovery. The owner verified actual Cognito email delivery and a login
+redirect. Email and phone are still immutable username attributes; phone OTP
+is off, but a phone identifier may remain usable with a password. The React
+SPA uses OIDC authorization code + PKCE and keeps its
 session in session storage. API requests send the Cognito access token; FastAPI
 checks RS256 signature, issuer, expiry, token use, and app-client binding, then
 uses the verified `sub`. `/api/v1/auth/me` provides a minimal identity check.
-Existing backend SMS OTP registration/login endpoints remain available.
+Backend SMS registration/login endpoints are disabled. Signup, email
+verification, password login, and forgot-password remain on Cognito's managed
+page; the SPA never handles a password or OTP. The requested OIDC scopes are
+`openid email profile`, and the existing app client allows them.
 
-**Remaining:** complete a live browser-to-API sign-in run with this code, test
-refresh and sign-out, decide whether to add a frontend phone login choice,
-remove transitional optional `user_id` schema fields, and complete security
-review. PII consent, address management, and notification delivery remain
-unimplemented.
+**Remaining:** complete a live browser-to-API sign-in run with this code and
+interactively verify signup, email confirmation, forgot-password, refresh, and
+sign-out. Remove transitional optional `user_id` schema fields,
+and complete security review. Phone is still an immutable Cognito username
+attribute in the existing pool; it is no longer offered by the app's auth UI
+or SMS routes. PII consent, address management, and notification delivery
+remain unimplemented.
 
 **Dependencies:** configured Cognito pool/client and allowed localhost callback;
 future consent policy and notification design.
@@ -175,9 +183,10 @@ membership query support.
 ## Phase 8 - Testing and deployment - In Progress for unit/API tests and frontend build; live E2E/security/deployment pending
 
 **Evidence:** backend unit/API/Moto suites exist. Authentication tests verify
-signatures and claims with signed test JWTs; the frontend production build
-checks compilation. The owner confirmed hosted email OTP works, but this code
-has not yet completed a live browser sign-in followed by a protected API call.
+signatures and claims with signed test JWTs; frontend tests cover the Cognito
+hosted sign-in and logout redirects, and the production build checks
+compilation. Live account registration, password recovery, and browser-to-API
+checks still require an interactive Cognito email inbox flow.
 There is no cloud deployment, monitoring, or production security review.
 
 **Remaining:** sign in through the local SPA and confirm `/api/v1/auth/me`, test
@@ -191,14 +200,14 @@ out of logs and screenshots.
 
 1. Start DynamoDB Local when Docker is available and exercise Event, Participant, Draw, wishlist, settings, reveal, and recovery APIs with `STORAGE_BACKEND=dynamodb`.
 2. Add cross-process race and fault-injection tests for staged writes, publication, recovery, and cleanup.
-3. Complete the live SPA sign-in and `/api/v1/auth/me` verification, then validate the preserved phone OTP path separately.
+3. Complete the live SPA email/password sign-in, registration, email verification, forgot-password, logout, and `/api/v1/auth/me` checks.
 4. Resolve the remaining profile and privacy decisions before adding those features; rerun the membership backfill preview if legacy event or participant records are imported.
 5. Implement private profile/address storage and consent-aware retrieval in a separate milestone.
 
 ## Known technical limitations
 
 - Protected business APIs require a Cognito access JWT and use verified `sub`.
-  Email OTP and managed login were confirmed by the owner; the full live app
+  Cognito email/password configuration and managed login were verified; the full live app
   round trip still needs an end-to-end run. Optional legacy `user_id` fields are
   ignored by routes but remain in schemas.
 - Old development records keyed by hand-entered IDs are not automatically
@@ -208,4 +217,4 @@ out of logs and screenshots.
   the memory backend remains the default.
 - DynamoDB draw/recovery publication is atomic for the current Core-table rows,
   but DynamoDB Local and multi-process fault injection have not been exercised.
-  The in-memory backend still has process-local coordination only.
+,  The in-memory backend still has process-local coordination only.

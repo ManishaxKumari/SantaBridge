@@ -6,8 +6,9 @@ state, recovery idempotency records, wishlists, and settings can use DynamoDB
 repositories. All domains retain in-memory adapters for tests/local development.
 DynamoDB Local setup is documented, and the Core table is provisioned in AWS
 `ap-south-1`; the API itself is not deployed. A Cognito User Pool and app client
-are manually configured in `ap-south-1`; the owner confirmed hosted email OTP
-works. The React SPA now uses OIDC authorization code + PKCE and FastAPI
+are manually configured in `ap-south-1`; the pool is configured for password
+first factor, email-only verification, and email-only recovery. The React SPA
+uses OIDC authorization code + PKCE and FastAPI
 verifies access JWTs. A complete live browser-to-API run is still pending.
 Lambda, API Gateway, EventBridge, Amplify hosting, user addresses, and event
 privacy/sharing features are not implemented.
@@ -78,7 +79,7 @@ and EventBridge do not share an atomic transaction.
 | Invitation rate limit | Implemented | DynamoDB stores one fixed-window counter per hashed Cognito subject/action. Create: 5/hour; resolve: 30/minute; join: 10/minute; revoke: 10/hour. Responses use `429` and `Retry-After`; API Gateway has an additional stage throttle. |
 | Other repositories | In-memory only / not implemented | User profiles, addresses, event privacy, and notifications remain unimplemented. Draw-time hard restrictions and soft preferences are snapshotted in the immutable draw version for recovery. |
 | Matching package | Implemented | Framework- and storage-independent hard constraints, candidate graph, preference scoring, matching, independent validation, and pure recovery. |
-| Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client supports managed login; owner confirmed email OTP and redirect. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. Phone OTP endpoints remain in backend. Automated tests cover signed test JWTs; the new SPA flow still needs live end-to-end verification. |
+| Cognito API and JWT verifier | Integrated; live app E2E pending | Existing pool/client is configured for password first factor, email verification and recovery. SPA OIDC code + PKCE client and FastAPI RS256 access-token verifier are implemented. SMS routes are disabled. Automated tests cover signed test JWTs; live SPA flow still needs end-to-end verification. |
 | User/contact profile and saved addresses | Not implemented | Cognito owns sign-in identity; no application profile, phone/email management UI, or address repository/API exists. |
 | Event privacy and address consent | Not implemented | No phone sharing, profile-detail phone endpoint, delivery address consent, or authorized address retrieval exists. |
 | AWS deployment | Not implemented | Core DynamoDB and Cognito pool/client exist in `ap-south-1`; API hosting is not deployed. Lambda, API Gateway, EventBridge, Amplify hosting, and production IAM hardening remain future work. |
@@ -194,11 +195,18 @@ authorization code + PKCE returns a one-time code to the registered frontend
 callback, where the OIDC client exchanges it and stores the session in
 `sessionStorage`. The app sends only the access token to FastAPI. The API
 validates the signature using the user pool JWKS plus issuer, expiry, token-use,
-and client binding, and passes the verified `sub` to services. The owner
-confirmed Cognito email OTP delivery and hosted login, but the application has
+and client binding, and passes the verified `sub` to services. The existing
+pool's first-auth factor is `PASSWORD`; email is the only auto-verified
+attribute and verified email is the only recovery channel. Registration,
+password login, email verification, and password recovery happen on Cognito's
+managed page, not in app forms. SMS routes are disabled. The application has
 not yet been exercised end-to-end through a live token and protected API call.
-The backend's SMS OTP endpoints remain available. There is no separate internal
-Users table; legacy body `user_id` values are ignored as identity inputs.
+There is no separate internal Users table; legacy body `user_id` values are
+ignored as identity inputs. The existing pool still has both `email` and
+`phone_number` in immutable `UsernameAttributes`; password is the only first
+factor, so phone OTP is disabled but the pool may still accept phone as a
+password-login identifier. Email-only sign-in identifiers would require a new
+pool and a user migration.
 
 ### Phone-number visibility
 
@@ -269,7 +277,7 @@ sequenceDiagram
   participant Core as Core table
   participant Vault as Private table
   participant M as Matching package
-  U->>C: Sign in using managed login email OTP
+  U->>C: Sign in using managed email/password page
   C-->>UI: Authorization code after OIDC flow
   UI->>C: Exchange code with PKCE verifier
   C-->>UI: Access token and session
@@ -298,7 +306,7 @@ records.
 
 | AWS service | Proposed responsibility | Current status |
 |---|---|---|
-| Amazon Cognito | Managed login, OTP factors, OIDC tokens, JWT identity | Pool/client configured in `ap-south-1`; owner confirmed email OTP works. SPA integration and backend verifier implemented; full live app E2E pending |
+| Amazon Cognito | Managed login, password authentication, email verification/recovery, OIDC tokens, JWT identity | Pool/client configured in `ap-south-1`; SPA integration and backend verifier implemented; full live app E2E pending |
 | API Gateway | HTTPS routing, throttling, JWT authorizer, request size limits | Not configured |
 | AWS Lambda | Run API/service code and background consumers | Not configured |
 | DynamoDB | Core workflow table, conditional writes, future Streams | Core table provisioned in `ap-south-1`; Event/Participant/Draw adapters and live verification implemented. Private-data table and Streams not configured |
@@ -330,7 +338,7 @@ conflicts, and failed outbox delivery without logging sensitive values.
    address, invitation, and privacy consent without putting boto3 in services.
 3. Implement and test DynamoDB repositories, IAM/KMS policies, TTL cleanup,
    conditional writes, staging, and pointer commits in an isolated AWS account.
-4. Verify the app client is public (no secret), complete live SPA email-OTP sign-in and `/api/v1/auth/me`, then separately validate SMS delivery and cost settings.
+4. Verify the app client is public (no secret), complete live SPA email/password registration and sign-in, verify email, test forgot-password and logout, then call `/api/v1/auth/me` with the resulting access token.
    Remove transitional `user_id` request fields after clients are migrated.
 5. Add new sensitive APIs only after service authorization and repository
    consistency tests exist.

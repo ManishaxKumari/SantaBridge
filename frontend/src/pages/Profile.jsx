@@ -28,16 +28,16 @@ export default function Profile() {
   return (
     <div className="narrow">
       <PageHead eyebrow="Welcome back" title="Sign in">
-        <p>Sign in securely with your email using the verification code sent by Amazon Cognito.</p>
+        <p>Sign in with your email address and password. Create an account or reset your password on Amazon Cognito.</p>
       </PageHead>
       <Panel className="stack">
         <ErrorNote error={error ?? (auth.error ? { message: 'Cognito could not complete sign-in. Check the callback settings and try again.' } : null)} />
-        {auth.isLoading ? <p>Checking your sign-in…</p> : (
+        {auth.isLoading ? <p>Checking your sign-in...</p> : (
           <button className="btn btn-primary" onClick={signIn} disabled={auth.isLoading}>
-            Continue with email
+            Continue to secure sign in
           </button>
         )}
-        <p className="small muted">The code is entered on Cognito’s hosted sign-in page. SantaBridge never sees or logs it.</p>
+        <p className="small muted">Cognito handles account registration, email verification, password sign-in, and password recovery. Your password stays on Cognito.</p>
       </Panel>
       <p><Link to="/">Back home</Link></p>
     </div>
