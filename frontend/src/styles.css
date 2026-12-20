@@ -443,42 +443,158 @@ button {
   inset: 0;
   visibility: visible;
 }
-.hero-headline {
+.hero-brand-reveal {
   position: absolute;
-  top: clamp(82px, 10vh, 104px);
+  top: clamp(72px, 8.2vh, 92px);
   left: 50%;
   transform: translateX(-50%);
-  width: min(92vw, 1560px);
+  width: min(1160px, 90vw);
+  height: clamp(112px, 14vw, 172px);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.hero-reveal-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hero-bridge {
+  opacity: 0;
+}
+.hero-bridge-arch,
+.hero-bridge-chord {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+}
+.hero-sleigh {
+  opacity: 0;
+  transform-origin: 0 0;
+  transform: translate(40px, 136px) rotate(-25deg);
+}
+.hero-sparkles {
+  opacity: 0;
+}
+.hero-sparkle {
+  opacity: 0;
+  transform: scale(0.2);
+}
+.hero-brand-wordmark {
+  position: relative;
   margin: 0;
-  display: flex;
-  justify-content: center;
-  align-items: baseline;
-  flex-wrap: nowrap;
-  gap: 0 0.28em;
   font-family: var(--serif);
   font-weight: 400;
-  font-size: clamp(32px, 8.2vw, 132px);
-  line-height: 1.02;
-  letter-spacing: -0.015em;
+  font-size: clamp(34px, 6.2vw, 96px);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
   text-align: center;
   color: var(--text-primary);
   text-shadow: 0 4px 28px rgba(20, 4, 9, 0.72);
-  pointer-events: none;
-}
-.hero-headline-word {
-  display: inline-flex;
   white-space: nowrap;
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
 }
-.hero-letter-mask {
-  display: inline-block;
-  overflow: hidden;
-  vertical-align: top;
-  padding: 0.14em 0.03em 0.22em;
-  margin: -0.14em -0.03em -0.22em;
+
+.is-ready .hero-bridge {
+  animation: hero-bridge-fade 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
-.hero-letter {
-  display: inline-block;
-  will-change: transform, opacity;
+.is-ready .hero-bridge-arch,
+.is-ready .hero-bridge-chord {
+  animation: hero-bridge-draw 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.is-ready .hero-sleigh {
+  animation: hero-sleigh-cross 5.6s linear infinite;
+}
+.is-ready .hero-sparkles {
+  animation: hero-sparkles-window 5.6s ease-out infinite;
+}
+.is-ready .hero-sparkle {
+  animation: hero-sparkle-twinkle 5.6s ease-out infinite;
+}
+.is-ready .hero-brand-wordmark {
+  animation: hero-wordmark-reveal 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes hero-bridge-draw {
+  0% { stroke-dashoffset: 100; }
+  10.7%, 100% { stroke-dashoffset: 0; }
+}
+@keyframes hero-bridge-fade {
+  0%, 25% { opacity: 1; }
+  35.7%, 100% { opacity: 0; }
+}
+@keyframes hero-sleigh-cross {
+  0%, 10% {
+    opacity: 0;
+    transform: translate(40px, 136px) rotate(-25deg);
+  }
+  12.5% {
+    opacity: 1;
+    transform: translate(129px, 99px) rotate(-20deg);
+  }
+  15.5% {
+    opacity: 1;
+    transform: translate(246px, 73px) rotate(-14deg);
+  }
+  18.5% {
+    opacity: 1;
+    transform: translate(460px, 52px) rotate(0deg);
+  }
+  21.5% {
+    opacity: 1;
+    transform: translate(674px, 73px) rotate(14deg);
+  }
+  24.5% {
+    opacity: 1;
+    transform: translate(791px, 99px) rotate(20deg);
+  }
+  26.5%, 100% {
+    opacity: 0;
+    transform: translate(880px, 136px) rotate(25deg);
+  }
+}
+@keyframes hero-sparkles-window {
+  0%, 24% { opacity: 0; }
+  30%, 48% { opacity: 1; }
+  57%, 100% { opacity: 0; }
+}
+@keyframes hero-sparkle-twinkle {
+  0%, 24% {
+    opacity: 0;
+    transform: scale(0.2) rotate(0deg);
+  }
+  33% {
+    opacity: 1;
+    transform: scale(1.15) rotate(20deg);
+  }
+  42% {
+    opacity: 0.7;
+    transform: scale(0.8) rotate(45deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05) rotate(65deg);
+  }
+  58%, 100% {
+    opacity: 0;
+    transform: scale(0.2) rotate(90deg);
+  }
+}
+@keyframes hero-wordmark-reveal {
+  0%, 35.7% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  53.6%, 89.3% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  98%, 100% {
+    opacity: 0;
+    transform: translateY(-3px) scale(1);
+  }
 }
 .hero-left {
   position: absolute;
@@ -1093,11 +1209,9 @@ button {
   .hero-left {
     max-width: 200px;
   }
-  .hero-headline {
-    width: calc(100vw - 2 * var(--pad));
-    font-size: clamp(30px, 7.6vw, 68px);
-    flex-wrap: wrap;
-    row-gap: 0.08em;
+  .hero-brand-wordmark {
+    font-size: clamp(32px, 6.4vw, 62px);
+    white-space: normal;
   }
   .scroll-cue {
     display: none;
@@ -1120,9 +1234,14 @@ button {
     bottom: 64px;
     max-width: none;
   }
-  .hero-headline {
-    top: clamp(76px, 9.5vh, 96px);
-    font-size: clamp(28px, 8.2vw, 42px);
+  .hero-brand-reveal {
+    top: clamp(72px, 9vh, 92px);
+    width: calc(100vw - 2 * var(--pad));
+    height: 108px;
+  }
+  .hero-brand-wordmark {
+    font-size: clamp(28px, 7.6vw, 38px);
+    white-space: normal;
   }
   .hero-right {
     display: none;
@@ -1160,8 +1279,24 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .grain,
   .discover-ring,
-  .scroll-cue i {
+  .scroll-cue i,
+  .is-ready .hero-bridge,
+  .is-ready .hero-bridge-arch,
+  .is-ready .hero-bridge-chord,
+  .is-ready .hero-sleigh,
+  .is-ready .hero-sparkles,
+  .is-ready .hero-sparkle,
+  .is-ready .hero-brand-wordmark {
     animation: none;
+  }
+  .hero-bridge,
+  .hero-sleigh,
+  .hero-sparkles {
+    opacity: 0;
+  }
+  .hero-brand-wordmark {
+    opacity: 1;
+    transform: none;
   }
   ::view-transition-old(root),
   ::view-transition-new(root) {

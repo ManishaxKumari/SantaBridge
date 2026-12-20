@@ -52,39 +52,101 @@ function Eyebrow({ i }) {
   )
 }
 
-function HeroHeadline({ active }) {
-  const reducedMotion = useReducedMotion()
-  const text = 'Your Secret Santa Sorted'
-  const words = text.split(' ')
-  let charIndex = 0
+const HERO_SPARKLES = [
+  { x: 120, y: 102, s: 1.7, d: '0ms' },
+  { x: 215, y: 74, s: 2.1, d: '70ms' },
+  { x: 325, y: 58, s: 1.6, d: '150ms' },
+  { x: 460, y: 50, s: 2.3, d: '30ms' },
+  { x: 595, y: 58, s: 1.7, d: '130ms' },
+  { x: 705, y: 74, s: 2.1, d: '85ms' },
+  { x: 800, y: 102, s: 1.7, d: '175ms' },
+  { x: 280, y: 98, s: 1.5, d: '210ms' },
+  { x: 640, y: 98, s: 1.5, d: '110ms' },
+  { x: 390, y: 88, s: 1.4, d: '55ms' },
+  { x: 530, y: 88, s: 1.4, d: '195ms' },
+]
 
+function HeroBrandReveal() {
   return (
-    <h1 className="hero-headline">
-      <span className="sr-only">{text}</span>
-      {words.map((word, wi) => (
-        <span className="hero-headline-word" key={wi} aria-hidden="true">
-          {Array.from(word).map((ch, ci) => {
-            const idx = charIndex++
-            return (
-              <span className="hero-letter-mask" key={ci}>
-                <motion.span
-                  className="hero-letter"
-                  initial={false}
-                  animate={reducedMotion || active ? { y: '0%', opacity: 1 } : { y: '115%', opacity: 0 }}
-                  transition={
-                    reducedMotion
-                      ? { duration: 0 }
-                      : { duration: 0.78, ease: [0.19, 1, 0.22, 1], delay: active ? 0.12 + idx * 0.042 : 0 }
-                  }
-                >
-                  {ch}
-                </motion.span>
-              </span>
-            )
-          })}
-        </span>
-      ))}
-    </h1>
+    <div className="hero-brand-reveal">
+      <svg className="hero-reveal-svg" viewBox="0 0 920 160" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="hero-bridge-gold" x1="0" x2="1">
+            <stop offset="0" stopColor="#b8894b" />
+            <stop offset="0.5" stopColor="#fff0c9" />
+            <stop offset="1" stopColor="#b8894b" />
+          </linearGradient>
+        </defs>
+
+        <g className="hero-bridge">
+          <path
+            className="hero-bridge-arch"
+            d="M 40 136 C 280 24, 640 24, 880 136"
+            stroke="url(#hero-bridge-gold)"
+            strokeWidth="3"
+            strokeLinecap="round"
+            pathLength="100"
+          />
+          <path
+            className="hero-bridge-chord"
+            d="M 64 136 C 292 42, 628 42, 856 136 M 164 98 L 164 123 M 278 68 L 278 96 M 460 52 L 460 82 M 642 68 L 642 96 M 756 98 L 756 123"
+            stroke="rgba(216, 180, 119, 0.58)"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            pathLength="100"
+          />
+        </g>
+
+        <g className="hero-sleigh" fill="#f8e8c8">
+          <g transform="translate(-52, -32) scale(1.9)">
+            {/* Sleigh runner and body */}
+            <path
+              d="M 0 14 Q 10 19 22 14 M 3 13 L 18 13 L 21 8 L 15 8 L 12 4 L 3 5 Z"
+              fill="#f8e8c8"
+              stroke="#d8b477"
+              strokeWidth="1.1"
+              strokeLinejoin="round"
+            />
+            {/* Santa silhouette */}
+            <path d="M 6 5 C 6 1, 10 0, 12 3 L 13 6 L 6 6 Z" fill="#f8e8c8" />
+            <circle cx="9.5" cy="1.2" r="1.4" fill="#d8b477" />
+            {/* Reins */}
+            <path d="M 19 8 L 31 8" stroke="#d8b477" strokeWidth="0.9" strokeLinecap="round" />
+            {/* Reindeer silhouette */}
+            <path
+              d="M 29 9 C 32 5, 37 5, 41 7 L 44 5 L 46 7 L 43 10 L 38 10 L 35 12 M 31 11 L 29 16 M 34 11 L 36 16 M 41 10 L 40 15 M 43 10 L 46 14"
+              fill="none"
+              stroke="#f8e8c8"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Antlers */}
+            <path
+              d="M 43 5 L 42 1 M 42 3 L 40 2 M 44 5 L 46 1"
+              fill="none"
+              stroke="#d8b477"
+              strokeWidth="1"
+              strokeLinecap="round"
+            />
+          </g>
+        </g>
+
+        <g className="hero-sparkles">
+          {HERO_SPARKLES.map((sp, i) => (
+            <path
+              key={i}
+              className="hero-sparkle"
+              style={{ animationDelay: sp.d, transformOrigin: `${sp.x}px ${sp.y}px` }}
+              d={`M ${sp.x} ${sp.y - 6 * sp.s} L ${sp.x + 1.7 * sp.s} ${sp.y - 1.7 * sp.s} L ${sp.x + 6 * sp.s} ${sp.y} L ${sp.x + 1.7 * sp.s} ${sp.y + 1.7 * sp.s} L ${sp.x} ${sp.y + 6 * sp.s} L ${sp.x - 1.7 * sp.s} ${sp.y + 1.7 * sp.s} L ${sp.x - 6 * sp.s} ${sp.y} L ${sp.x - 1.7 * sp.s} ${sp.y - 1.7 * sp.s} Z`}
+              fill="#ffe9ba"
+            />
+          ))}
+        </g>
+      </svg>
+
+      <h1 className="hero-brand-wordmark">Secret Santa, Sorted!</h1>
+    </div>
   )
 }
 
@@ -242,7 +304,7 @@ export default function Overlay({ ready }) {
 
       {/* 00 — Hero */}
       <section className="chapter hero" ref={set(0)} aria-label="Merry Christmas">
-        <HeroHeadline active={ready} />
+        <HeroBrandReveal />
         <div className="hero-left">
           <Reveal as="p" className="hero-copy" text="Bring your favourite people together." active={on(0)} delay={1.4} />
           <motion.p className="hero-tagline" initial={{ opacity: 0 }} animate={{ opacity: ready ? 1 : 0 }} transition={{ delay: 2.1, duration: 1 }}>

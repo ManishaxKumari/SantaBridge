@@ -1,7 +1,10 @@
 # AWS deployment preparation
 
-This repository is prepared for a deployment in `ap-south-1`. **Nothing in this
-change has been deployed.** The API stack reuses the existing Cognito pool and
+The backend is deployed in `ap-south-1` in CloudFormation stack
+`santabridge-api` (`CREATE_COMPLETE`). The API URL is
+`https://4nhvfldfhd.execute-api.ap-south-1.amazonaws.com`. The approved private
+SAM artifact bucket is `santabridge-sam-artifacts-367429572487-ap-south-1`.
+The API stack reuses the existing Cognito pool and
 the existing `SantaBridgeCore` and `SantaBridgePrivate` tables. The SAM
 template does not declare DynamoDB table resources, so it cannot create or
 replace those tables.
@@ -96,7 +99,7 @@ is triggered. Existing events created before deployment do not receive
 schedules retroactively; their request-time deadline validation remains
 effective.
 
-## Prepare and deploy (not run as part of this change)
+## Prepare and deploy
 
 Prerequisites: AWS CLI v2 with an active profile/session, AWS SAM CLI, Docker
 Desktop for a Linux-compatible build, and operator permission to create the
@@ -108,42 +111,57 @@ From a terminal at the repository root:
 python scripts/prepare_deployment.py
 ```
 
-This validates and builds the SAM package only. It does not call AWS deployment
-APIs. After reviewing the change set and receiving explicit deployment
-approval, preview the intended parameters:
+This validates and builds the Lambda package locally; it does not deploy AWS
+resources. Preview the current backend parameters first:
 
 ```powershell
 python scripts/deploy_sam.py `
   --pool-id 'ap-south-1_your-existing-pool-id' `
   --client-id 'your-existing-public-client-id' `
-  --allowed-origin 'https://main.example.amplifyapp.com' `
-  --expected-account-id '123456789012' `
+  --allowed-origin 'http://localhost:5173' `
+  --expected-account-id '367429572487' `
   --profile 'AnirbanBanerjee'
 ```
 
-To start a deployment, a human must deliberately add `-Execute`:
+After review, prepare the CloudFormation change set (this uploads the package
+to S3 but does not execute the change set):
 
 ```powershell
 python scripts/deploy_sam.py `
   --pool-id 'ap-south-1_your-existing-pool-id' `
   --client-id 'your-existing-public-client-id' `
-  --allowed-origin 'https://main.example.amplifyapp.com' `
-  --expected-account-id '123456789012' `
+  --allowed-origin 'http://localhost:5173' `
+  --expected-account-id '367429572487' `
   --profile 'AnirbanBanerjee' `
-  --execute
+  --prepare-change-set
 ```
 
-With `--execute`, the script first checks the active AWS account and verifies
-that both named DynamoDB tables exist with string `PK`/`SK` keys. The deploy
-identity therefore needs read-only `sts:GetCallerIdentity` and
+The script verifies the active AWS account and checks both existing DynamoDB
+tables have string `PK`/`SK` keys before AWS operations. It uses the existing
+private bucket `santabridge-sam-artifacts-367429572487-ap-south-1`, which has
+all four S3 public-access blocks and default SSE-S3 AES256 encryption. No
+managed SAM bucket is created. The deploy identity needs read-only
+`sts:GetCallerIdentity` and
 `dynamodb:DescribeTable` access for preflight, in addition to its
-CloudFormation/SAM deployment permissions. The script runs `sam deploy`
-without `--no-confirm-changeset`; review and
-confirm the proposed CloudFormation changes. It targets `ap-south-1`, names
-the existing tables explicitly, and uses `CAPABILITY_IAM` only for the
-stack-defined least-privilege roles. `sam deploy` may ask to create/use a SAM
-artifact bucket; that is an additional AWS resource and needs separate
-approval.
+CloudFormation/SAM deployment permissions. `--prepare-change-set` runs SAM
+with `--no-execute-changeset`; it cannot execute infrastructure changes. To
+execute a specific reviewed change set after separate approval, use
+`--execute-change-set --change-set-name <reviewed ARN>`. Both operations target
+`ap-south-1` and name the existing tables explicitly.
+
+The executed change set was
+`arn:aws:cloudformation:ap-south-1:367429572487:changeSet/samcli-deploy1797777834/f8f743d7-0d49-4443-b854-c93f61e279c0`.
+It completed with 11 additions and no modifications or replacements: API
+Gateway HTTP API and stage, API and deadline Lambda functions, three
+Lambda-related IAM roles, two Lambda invoke permissions, and two CloudWatch
+log groups. It did not add DynamoDB or Cognito resources. Live checks confirmed
+`/health` returns 200, OpenAPI is reachable, and protected identity, profile,
+contact, address, and assignment routes return 401 without a bearer token.
+Uniquely tagged put/read/delete checks passed in both existing DynamoDB tables
+and removed only their test items. Authenticated API success-path checks
+require a Cognito session and remain pending. The API currently allows
+`http://localhost:5173` only; update CORS with a new reviewed stack change set
+before using the hosted frontend.
 
 ## AWS Console steps
 
@@ -163,11 +181,14 @@ approval.
 2. Review the CloudFormation change set before execution. Confirm that it only
    adds API Gateway/Lambda/Scheduler/IAM/logging resources and does not propose
    modifying either DynamoDB table or the Cognito pool.
-3. Confirm all parameters use `ap-south-1`, `SantaBridgeCore`,
-   `SantaBridgePrivate`, the existing pool/client, and the production Amplify
-   origin. Reject any unexpected resource or table replacement.
-4. After approval and deployment, copy the `ApiUrl` output and test
-   `GET {ApiUrl}/health` and an authenticated route.
+3. The deployed stack uses `ap-south-1`, `SantaBridgeCore`,
+   `SantaBridgePrivate`, and the existing pool/client. Its current CORS origin
+   is localhost only because no Amplify app exists yet; update it to the final
+   Amplify origin through a reviewed stack update before production use.
+4. The deployed API URL is
+   `https://4nhvfldfhd.execute-api.ap-south-1.amazonaws.com`. Verify
+   `GET {ApiUrl}/health` and a Cognito-authenticated route after configuring
+   the frontend.
 
 ### Amplify Hosting
 
