@@ -24,9 +24,10 @@ complete assignment map.
 
 ## Current implementation
 
-The backend is a local-development FastAPI application. Events, Participants,
-Draws, Wishlists, and Preferences/Restrictions can use in-memory or DynamoDB
-repositories selected through environment configuration. These features are implemented:
+SantaBridge has a React/Vite frontend and a FastAPI backend. The API can run
+locally with Uvicorn and is deployed to AWS Lambda behind API Gateway. Events,
+Participants, Draws, Wishlists, and Preferences/Restrictions use in-memory or
+DynamoDB repositories selected through environment configuration. These features are implemented:
 
 - Event creation and retrieval.
 - Participant join, event roster listing, and withdrawal.
@@ -58,7 +59,7 @@ repositories selected through environment configuration. These features are impl
 | Authentication | Integrated; live browser E2E pending | Cognito SRP/email screens plus OIDC code + PKCE fallback; FastAPI validates access JWTs and profile routes verify the ID token. No SMS auth. |
 | Notifications | Not implemented | Recovery returns candidate participant IDs only |
 | Frontend | Implemented; browser QA pending | React/Vite event, auth, onboarding, address, and event privacy screens call real APIs |
-| Cloud deployment | Prepared, not deployed | SAM package, least-privilege runtime roles, Amplify SPA build/routing instructions, and idempotent EventBridge deadline milestones are prepared; existing Cognito and DynamoDB resources are reused |
+| Cloud deployment | Deployed, with an AWS policy blocker | Amplify serves the React SPA; API Gateway and Lambda serve FastAPI; existing Cognito and DynamoDB resources are reused. An AWS Organizations policy currently denies DynamoDB `ConditionCheckItem`, so invitation-join and private-consent transactions that use condition checks can still fail. |
 
 The frontend settings are in `frontend/.env.example`; copy it to
 `frontend/.env.local`. Set `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and
@@ -82,20 +83,104 @@ new current draw.
 
 ## Architecture
 
-```text
-React SPA (Cognito SRP screens and OIDC authorization code + PKCE)
-          | HTTP / JSON
-          v
-FastAPI routes -> services -> selected in-memory or DynamoDB repositories
-                       |
-                       v
-              matching and recovery package
+The browser owns the user experience and calls the backend over HTTPS. Cognito
+handles sign-in; FastAPI verifies the access token and derives user identity
+from its trusted `sub` claim. Business rules and matching stay on the backend.
+
+```mermaid
+flowchart LR
+  Person[Participant or organizer] --> SPA[React and Vite SPA on Amplify]
+  SPA -->|Email and password or OAuth PKCE| Cognito[Amazon Cognito]
+  Cognito -->|Access token| SPA
+  SPA -->|HTTPS with bearer token| Gateway[API Gateway HTTP API]
+  Gateway --> Lambda[AWS Lambda with Mangum]
+  Lambda --> FastAPI[FastAPI routes and Pydantic schemas]
+  FastAPI --> Services[Application services]
+  Services --> Matching[Matching and recovery package]
+  Services --> Repositories[Repository adapters]
+  Repositories --> Core[(SantaBridgeCore)]
+  Repositories --> Private[(SantaBridgePrivate)]
+  Scheduler[EventBridge Scheduler] --> Deadline[Deadline Lambda]
+  Deadline --> Core
 ```
 
-Routes handle HTTP and response models; services enforce event and participant
-rules and coordinate repositories; the matching package remains independent of
-FastAPI and storage. The frontend must never generate assignments. For the
-current API contract, see [Backend API design](backend/API_DESIGN.md).
+### How a request moves
+
+1. The React app collects event, wishlist, preference, or privacy input and
+   sends it to API Gateway with the Cognito access token.
+2. FastAPI routes validate request shapes with Pydantic. Authentication checks
+   the token and supplies the Cognito `sub`; services enforce membership,
+   organizer, consent, and event-state rules.
+3. Services call repository interfaces. The configured adapter uses memory for
+   lightweight development/tests or DynamoDB for persistent operation.
+4. For a draw, the draw service loads active participants and their settings,
+   calls the independent matching package, validates its result, then stores
+   and publishes a new version. The browser never computes assignments.
+5. Assignment retrieval returns only the signed-in participant's recipient.
+   Recovery creates a newer version and retains prior draw history; its metadata
+   contains affected participant IDs, not assignment pairs or recipient names.
+
+This sequence shows the draw path. Other requests follow the same API, service,
+and repository layers; they call the matching engine only when needed.
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant SPA as React SPA
+  participant Cognito
+  participant API as API Gateway and FastAPI
+  participant Service as Draw service
+  participant Repo as Repository adapter
+  participant DB as Core or Private table
+  participant Match as Matching package
+  User->>SPA: Start a draw
+  SPA->>Cognito: Sign in or refresh session
+  Cognito-->>SPA: Access token
+  SPA->>API: Draw request plus bearer token
+  API->>Service: Validate identity and request
+  Service->>Repo: Load event, active members, and settings
+  Repo->>DB: Read event data
+  DB-->>Repo: Event data
+  Repo-->>Service: Matching inputs
+  Service->>Match: Find and validate assignment
+  Match-->>Service: Valid assignment
+  Service->>Repo: Save and publish draw version
+  Repo->>DB: Persist draw and assignment rows
+  DB-->>Repo: Commit result
+  Service-->>API: Draw status and version only
+  API-->>SPA: Response without the assignment map
+```
+
+### Component responsibilities
+
+| Part | Responsibility |
+|---|---|
+| React SPA | Screens and user input; no assignment generation or private-data authorization decisions |
+| Cognito | Email/password registration and verification, password recovery, and OAuth PKCE sign-in |
+| API Gateway and Lambda | Public HTTPS entry point and FastAPI runtime adapter |
+| FastAPI routes and schemas | HTTP contracts, request validation, and structured responses |
+| Services | Business rules, authorization, repository coordination, and matching orchestration |
+| Matching package | Candidate edges, hard restrictions, soft preference scoring, perfect matching, validation, and minimum-change recovery |
+| SantaBridgeCore | Events, memberships, invitations, wishlists, preferences/restrictions, draw versions, and assignments |
+| SantaBridgePrivate | Profiles, saved addresses, and event-specific phone/address consent |
+| EventBridge Scheduler and deadline Lambda | Idempotent processing of configured event deadline milestones |
+
+Core and Private are separate privacy boundaries. General event and participant
+responses do not contain private contact or address data. A shared phone number
+is available only to authorized active event members. A delivery address is
+available only to the current assigned giver after reveal and while consent,
+address version, and membership remain valid. Organizers do not bypass these
+rules.
+
+**Current deployment limitation:** the Lambda role has `ConditionCheckItem`
+scoped to both tables, but an AWS Organizations policy denies that action.
+Invitation-join and private-consent transactions that use condition checks can
+therefore still fail. The organization policy must be amended by its
+administrator before those live flows can be verified reliably.
+
+For route-level request and response details, see
+[Backend API design](backend/API_DESIGN.md). For the wider current/proposed
+architecture, see [System architecture](docs/SYSTEM_ARCHITECTURE.md).
 
 ## Technology stack
 
@@ -103,10 +188,10 @@ current API contract, see [Backend API design](backend/API_DESIGN.md).
 |---|---|---|
 | Backend | Python, FastAPI, Pydantic | Continue local-first development |
 | Matching | Python package, Hungarian weighted matching | Performance evaluation as scale requirements become known |
-| Frontend | React 19, Vite, Cognito SRP email/password screens and OIDC PKCE fallback | Static hosting and Amplify deployment |
+| Frontend | React 19, Vite, Cognito SRP email/password screens and OIDC PKCE fallback | Visual/browser QA continues |
 | Database | SantaBridgeCore and SantaBridgePrivate adapters for implemented domains; memory by default | DynamoDB Local supported; IAM/KMS hardening remains |
 | Authentication | Cognito email/password SRP and email verification/reset, OIDC code + PKCE, FastAPI JWT verification | Live browser-to-API E2E and production session policies need further validation |
-| Hosting / API | Local Uvicorn server | Lambda + API Gateway HTTP API and Amplify configuration are prepared in `template.yaml`, `amplify.yml`, and `docs/DEPLOYMENT.md`; no app resources have been deployed |
+| Hosting / API | Amplify, API Gateway HTTP API, Lambda, and local Uvicorn | Stack is deployed; some transactional flows are blocked by the organization policy described above |
 
 ## Repository layout
 

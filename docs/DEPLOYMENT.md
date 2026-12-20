@@ -4,6 +4,10 @@ The backend is deployed in `ap-south-1` in CloudFormation stack
 `santabridge-api` (`CREATE_COMPLETE`). The API URL is
 `https://4nhvfldfhd.execute-api.ap-south-1.amazonaws.com`. The approved private
 SAM artifact bucket is `santabridge-sam-artifacts-367429572487-ap-south-1`.
+The React frontend is deployed through Amplify Gen 3 at
+`https://santabridge.amplify.app` from GitHub `main`; the active deployment
+uses commit `096109e3c3f3d49dbcae9f88064a730ea3ebf423` and succeeded. The app
+uses the existing Cognito pool and has no Amplify-managed database/auth backend.
 The API stack reuses the existing Cognito pool and
 the existing `SantaBridgeCore` and `SantaBridgePrivate` tables. The SAM
 template does not declare DynamoDB table resources, so it cannot create or
@@ -177,41 +181,51 @@ before using the hosted frontend.
 
 ### API stack
 
-1. Run the preparation script locally and inspect `.aws-sam/build/template.yaml`.
-2. Review the CloudFormation change set before execution. Confirm that it only
-   adds API Gateway/Lambda/Scheduler/IAM/logging resources and does not propose
-   modifying either DynamoDB table or the Cognito pool.
-3. The deployed stack uses `ap-south-1`, `SantaBridgeCore`,
-   `SantaBridgePrivate`, and the existing pool/client. Its current CORS origin
-   is localhost only because no Amplify app exists yet; update it to the final
-   Amplify origin through a reviewed stack update before production use.
-4. The deployed API URL is
-   `https://4nhvfldfhd.execute-api.ap-south-1.amazonaws.com`. Verify
-   `GET {ApiUrl}/health` and a Cognito-authenticated route after configuring
-   the frontend.
+The deployed stack uses `ap-south-1`, `SantaBridgeCore`, `SantaBridgePrivate`,
+and the existing Cognito pool/client. Its CORS allowlist now includes both
+`http://localhost:5173` and `https://santabridge.amplify.app`; live preflight
+checks confirmed both origins. The API URL is
+`https://4nhvfldfhd.execute-api.ap-south-1.amazonaws.com`.
 
-### Amplify Hosting
+### Amplify Gen 3
 
-1. In AWS Amplify, choose **Create new app → GitHub**, select the repository and
-   branch, and set the monorepo app root to `frontend`. The root `amplify.yml`
-   installs with `npm ci` and builds the SPA.
-2. Set the eight `VITE_*` values listed above. Use the deployed `ApiUrl` as
-   `VITE_API_BASE` without a trailing slash. Set redirect and logout URIs to
-   the Amplify branch URL with trailing slashes.
-3. Add the exact Amplify origin to Cognito callback/logout URLs and to the
-   `AllowedOrigins` deployment parameter; no wildcard origin is accepted.
-4. Under **Hosting → Rewrites and redirects**, add the JSON rule from
-   [`frontend/amplify-rewrites.json`](../frontend/amplify-rewrites.json) as a
-   `200 (Rewrite)` to `/index.html`, so direct SPA routes resolve after reload.
-5. Deploy the branch, then verify sign-in, profile/address calls, event
-   creation, invitation join, wishlist, draw, reveal, and assignment access.
+The existing app `santabridge` is connected to GitHub repository
+`anirban1221/SantaBridge`, production branch `main`, with root directory
+`frontend`. Its production environment uses `npm ci`, `npm run build`, and
+`dist`. The active deployment uses commit
+`096109e3c3f3d49dbcae9f88064a730ea3ebf423`.
 
+Amplify Gen 3 uses the root `amplify.jsonc` for build settings and the
+`spa_fallback: "/index.html"` rule. It does not consume the classic Amplify
+Hosting `amplify.yml` or `frontend/amplify-rewrites.json`. A live request to
+`/join/evt_deployment_smoke` returned 200 after the fallback deployment.
+
+Production VITE variables are stored in Amplify as public browser configuration:
+
+```text
+VITE_API_BASE=https://4nhvfldfhd.execute-api.ap-south-1.amazonaws.com
+VITE_COGNITO_REGION=ap-south-1
+VITE_COGNITO_USER_POOL_ID=ap-south-1_Iba53vHv3
+VITE_COGNITO_CLIENT_ID=6htvh13alk1fjbsdi0utrdf80r
+VITE_COGNITO_DOMAIN=https://ap-south-1iba53vhv3.auth.ap-south-1.amazoncognito.com
+VITE_COGNITO_AUTHORITY=https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_Iba53vHv3
+VITE_COGNITO_REDIRECT_URI=https://santabridge.amplify.app/
+VITE_COGNITO_LOGOUT_URI=https://santabridge.amplify.app/
+```
+
+The existing Cognito client callback/logout allowlists now include the Amplify
+URL and retain localhost. Current OAuth code flow, scopes, identity provider,
+password flows, and token settings were preserved.
 ## Verification and limitations
 
-Preparation/build and local automated tests can be run before deployment.
-Live API Gateway, Lambda, Scheduler, and Amplify verification requires an
-approved deployment and was not performed by this preparation task. A
-successful local build is not evidence of production readiness. Deadline
-schedule creation is per new event; failures surface during event creation
-rather than silently returning a created event without schedules. The
+Backend and frontend production deployments succeeded. API health returned
+200; OpenAPI was reachable; protected identity, profile, contact, address, and
+assignment routes returned 401 without a bearer token. CORS preflight and
+unauthenticated API responses included the correct allow-origin header for
+both localhost and Amplify. Unique DynamoDB smoke records were written/read
+and then removed from both existing tables. The Amplify root and a direct
+invitation SPA route returned 200. A successful authenticated API call was not
+tested because no Cognito session was provided. Schedule creation and
+notification behavior were not exercised. A successful build is not evidence
+of production readiness. Deadline schedules are created for new events; the
 milestone handler does not send notifications, close an event, or run a draw.
