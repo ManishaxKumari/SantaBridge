@@ -223,5 +223,5 @@ export default function JoinEvent() {
         </Panel>
       </div>
     )
-  return <InvitePreview key={`${userId}:${code}`} code={code} me={me} />
+  return <InvitePreview key={`${me.userId}:${code}`} code={code} me={me} />
 }
