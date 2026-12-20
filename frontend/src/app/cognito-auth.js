@@ -65,11 +65,13 @@ export async function redirectCognitoLogout() {
 export function safeAuthMessage(error) {
   const code = error?.name ?? error?.code
   const messages = {
-    UsernameExistsException: 'An account already exists for this email. Sign in or reset its password.',
+    UsernameExistsException: 'We could not complete sign up. If you already have an account, sign in or reset your password; otherwise check the email address and try again.',
+    UserNotConfirmedException: 'If this email needs verification, request a new code to continue. Otherwise, return to sign in.',
     UserNotFoundException: 'We could not find that account. Check the email address and try again.',
     NotAuthorizedException: 'Email or password is incorrect. Check them and try again.',
     CodeMismatchException: 'That code is incorrect. Check the email and try again.',
     ExpiredCodeException: 'That code has expired. Request a new one and try again.',
+    CodeDeliveryFailureException: 'We could not deliver the email code. Check your email address or try again later.',
     TooManyRequestsException: 'Too many attempts. Please wait a little before trying again.',
     LimitExceededException: 'Too many attempts. Please wait a little before trying again.',
   }

@@ -110,6 +110,7 @@ Resources:
                 - dynamodb:DeleteItem
                 - dynamodb:Query
                 - dynamodb:BatchWriteItem
+                - dynamodb:ConditionCheckItem
                 - dynamodb:TransactGetItems
                 - dynamodb:TransactWriteItems
               Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CoreTableName}
@@ -121,6 +122,7 @@ Resources:
                 - dynamodb:UpdateItem
                 - dynamodb:DeleteItem
                 - dynamodb:Query
+                - dynamodb:ConditionCheckItem
                 - dynamodb:TransactGetItems
                 - dynamodb:TransactWriteItems
               Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PrivateTableName}
